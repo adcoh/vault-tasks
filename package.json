@@ -62,10 +62,16 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.16",
+    "@huggingface/transformers": "^3.0.0",
     "@types/node": "^25.5.0",
     "typescript": "^5.8.0"
   },
-  "optionalDependencies": {
+  "peerDependencies": {
     "@huggingface/transformers": "^3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@huggingface/transformers": {
+      "optional": true
+    }
   }
 }

@@ -10,7 +10,7 @@ import type { EmbeddingProvider, SearchConfig } from "../config.js";
  *  - `ollama`  — native `POST {endpoint}/api/embed` → `{ embeddings: number[][] }`
  *  - OpenAI shape — `POST {endpoint}/v1/embeddings` → `{ data: [{ embedding, index }] }`
  *    (lmstudio, llamacpp, openai-compatible, and the cloud providers)
- *  - `transformers` — runs weights IN-PROCESS via the optional dependency
+ *  - `transformers` — runs weights IN-PROCESS via the optional peer dependency
  *    `@huggingface/transformers`, loaded with a dynamic `import()` only when the
  *    provider is selected. It is never imported on any other path, so the core
  *    install stays zero *required* dependencies.

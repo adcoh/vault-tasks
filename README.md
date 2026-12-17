@@ -292,8 +292,8 @@ embedding_model = "nomic-embed-text"   # also: mxbai-embed-large (1024d), all-mi
   `http://localhost:1234` and `http://localhost:8080`.
 - **In-process, no server**: install the optional package and switch provider —
   `npm i @huggingface/transformers`, then `embedding_provider = "transformers"`
-  with `embedding_model` set to a Hugging Face repo id. It's an
-  `optionalDependency`, so the core install stays dependency-free.
+  with `embedding_model` set to a Hugging Face repo id. It's an optional
+  peer dependency, so `npm i vault-tasks` installs nothing else.
 - **Cloud (opt-in)**: `embedding_provider = "openai"` (or `voyage`/`gemini`).
   The API **key** is read from an environment variable you name via
   `embedding_api_key_env` — it is never stored in config or on disk.

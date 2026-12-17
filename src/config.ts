@@ -717,7 +717,7 @@ archive_dir = "archive"           # relative to backlog_dir
 # embedding_dimensions = 0        # pin expected vector size (0/unset = auto-detect)
 #
 # In-process engine (no server) — opt in by installing the optional package:
-#   npm i @huggingface/transformers     # optional dependency, not installed by default
+#   npm i @huggingface/transformers     # optional peer dependency, not installed by default
 # embedding_provider = "transformers"
 # embedding_model = "nomic-ai/nomic-embed-text-v1"   # a Hugging Face repo id
 #
