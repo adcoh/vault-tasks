@@ -113,12 +113,20 @@ export interface DriftEntry {
   issues: string[];
 }
 
+/** A problem with a task's `parent` / `blocked_by` links. */
+export interface TaskLinkIssue {
+  /** Vault-relative path of the task file. */
+  filePath: string;
+  issue: string;
+}
+
 /** Full lint report. */
 export interface LintReport {
   broken: BrokenEntry[];
   orphans: string[];
   stale: string[];
   drift: DriftEntry[];
+  tasks: TaskLinkIssue[];
   leverageFixes: LeverageFix[];
   warnings: string[];
   /** Counts for the SUMMARY line. */
@@ -127,6 +135,7 @@ export interface LintReport {
     orphans: number;
     stale: number;
     drift: number;
+    tasks: number;
   };
   /** True if the report has any issues. */
   hasIssues: boolean;
@@ -137,11 +146,11 @@ export interface LintOptions {
   /** Restrict to files under this vault-relative subdir. */
   scope?: string;
   /** Run only this check. */
-  only?: "broken" | "orphans" | "stale" | "drift";
+  only?: CheckName;
   /** Skip the suggestion engine (faster). */
   noSuggestions?: boolean;
   /** Report warnings sink (defaults to console.error). */
   onWarn?: (msg: string) => void;
 }
 
-export type CheckName = "broken" | "orphans" | "stale" | "drift";
+export type CheckName = "broken" | "orphans" | "stale" | "drift" | "tasks";

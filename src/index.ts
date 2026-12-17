@@ -22,6 +22,7 @@ export {
   findOrphanEvergreens,
   findStaleReferences,
   findEvergreenDrift,
+  findTaskLinkIssues,
   attachSuggestions,
   computeLeverageFixes,
   formatHumanReport,
@@ -40,6 +41,7 @@ export type {
   BrokenEntry,
   LeverageFix,
   DriftEntry,
+  TaskLinkIssue,
   CheckName,
 } from "./lint/types.js";
 

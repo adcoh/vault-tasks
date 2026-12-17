@@ -13,6 +13,12 @@ export interface Task {
   tags: string[];
   created: string; // ISO date YYYY-MM-DD
   source: string;
+  /** Canonical id of the parent task (frontmatter `parent`), or "". */
+  parent: string;
+  /** Ids of tasks that must close first (frontmatter `blocked_by`). */
+  blockedBy: string[];
+  /** Who claimed the task (frontmatter `assignee`), or "". */
+  assignee: string;
   body: string;
   filePath: string;
   slug: string;
@@ -25,4 +31,7 @@ export interface CreateTaskOpts {
   tags?: string[];
   source?: string;
   body?: string;
+  /** Any task identifier `find` accepts; stored as the canonical id. */
+  parent?: string;
+  blockedBy?: string[];
 }

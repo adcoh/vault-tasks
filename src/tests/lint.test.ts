@@ -1,6 +1,6 @@
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Config } from "../config.js";
@@ -575,6 +575,7 @@ describe("lintVault", () => {
       orphans: 1,
       stale: 1,
       drift: 1,
+      tasks: 0,
     });
     assert.equal(report.broken[0].target, "ghost");
     assert.equal(report.broken[0].count, 1);
@@ -696,21 +697,25 @@ describe("report formatters", () => {
       orphans: [],
       stale: [],
       drift: [],
+      tasks: [],
       leverageFixes: [],
       warnings: [],
-      summary: { broken: 0, orphans: 0, stale: 0, drift: 0 },
+      summary: { broken: 0, orphans: 0, stale: 0, drift: 0, tasks: 0 },
       hasIssues: false,
       ...overrides,
     };
   }
 
   it("formatSummaryLine produces the exact log-appendable string", () => {
-    const r = makeReport({ summary: { broken: 3, orphans: 1, stale: 0, drift: 2 } });
-    assert.equal(formatSummaryLine(r), "SUMMARY: broken:3 orphans:1 stale:0 drift:2");
+    const r = makeReport({ summary: { broken: 3, orphans: 1, stale: 0, drift: 2, tasks: 4 } });
+    assert.equal(formatSummaryLine(r), "SUMMARY: broken:3 orphans:1 stale:0 drift:2 tasks:4");
   });
 
   it("formatSummaryLine on a clean report", () => {
-    assert.equal(formatSummaryLine(makeReport()), "SUMMARY: broken:0 orphans:0 stale:0 drift:0");
+    assert.equal(
+      formatSummaryLine(makeReport()),
+      "SUMMARY: broken:0 orphans:0 stale:0 drift:0 tasks:0"
+    );
   });
 
   it("formatJsonReport round-trips through JSON.parse", () => {
@@ -735,7 +740,7 @@ describe("report formatters", () => {
         },
       ],
       orphans: ["evergreen/lonely.md"],
-      summary: { broken: 1, orphans: 1, stale: 0, drift: 0 },
+      summary: { broken: 1, orphans: 1, stale: 0, drift: 0, tasks: 0 },
       hasIssues: true,
     });
     const json = formatJsonReport(r);
@@ -783,10 +788,14 @@ describe("report formatters", () => {
         },
       ],
       warnings: ["2 files share normalised key 'foo': a.md, b.md"],
-      summary: { broken: 1, orphans: 1, stale: 1, drift: 1 },
+      tasks: [{ filePath: "backlog/0002-x.md", issue: "parent '0042' names no task" }],
+      summary: { broken: 1, orphans: 1, stale: 1, drift: 1, tasks: 1 },
       hasIssues: true,
     });
     const out = formatHumanReport(r);
+    assert.ok(
+      out.includes("=== TASK LINKS (1) ===\n  backlog/0002-x.md: parent '0042' names no task")
+    );
 
     assert.ok(out.includes("=== WARNINGS (1) ==="));
     assert.ok(out.includes("share normalised key"));
@@ -803,7 +812,7 @@ describe("report formatters", () => {
     assert.ok(out.includes("40-references/abandoned.md"));
     assert.ok(out.includes("=== CONVENTION DRIFT (1) ==="));
     assert.ok(out.includes("30-evergreen/messy.md: no frontmatter"));
-    assert.ok(out.endsWith("SUMMARY: broken:1 orphans:1 stale:1 drift:1"));
+    assert.ok(out.endsWith("SUMMARY: broken:1 orphans:1 stale:1 drift:1 tasks:1"));
   });
 
   it("formatHumanReport truncates locations beyond MAX with '+N more'", () => {
@@ -813,7 +822,7 @@ describe("report formatters", () => {
     }));
     const r = makeReport({
       broken: [{ target: "ghost", count: 7, locations, suggestions: [] }],
-      summary: { broken: 1, orphans: 0, stale: 0, drift: 0 },
+      summary: { broken: 1, orphans: 0, stale: 0, drift: 0, tasks: 0 },
       hasIssues: true,
     });
     const out = formatHumanReport(r);
@@ -1155,5 +1164,67 @@ describe("walkMarkdown (git worktree skipping)", () => {
       files.map((f) => f.relPath),
       ["foo/c.md"]
     );
+  });
+});
+
+describe("lintVault — task links", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "vt-lint-tasks-"));
+  });
+
+  const task = (id: string, fm: string): void =>
+    write(dir, `backlog/${id}-t.md`, `---\ntitle: T${id}\n${fm}\n---\n`);
+
+  it("is clean and creates nothing on a vault without a backlog", () => {
+    const report = lintVault(makeConfig(dir), { only: "tasks" });
+    assert.deepStrictEqual(report.tasks, []);
+    assert.equal(existsSync(join(dir, "backlog")), false);
+  });
+
+  it("reports unknown parent and blocker ids", () => {
+    task("0001", "status: open\nparent: 0009\nblocked_by: [0001x, 0008]");
+    const report = lintVault(makeConfig(dir), { only: "tasks" });
+    assert.deepStrictEqual(report.tasks, [
+      { filePath: "backlog/0001-t.md", issue: "parent '0009' names no task" },
+      { filePath: "backlog/0001-t.md", issue: "blocked_by '0001x' names no task" },
+      { filePath: "backlog/0001-t.md", issue: "blocked_by '0008' names no task" },
+    ]);
+    assert.equal(report.summary.tasks, 3);
+    assert.equal(report.hasIssues, true);
+  });
+
+  it("reports each blocking cycle once, including a self-block", () => {
+    task("0001", "status: open\nblocked_by: [0002]");
+    task("0002", "status: open\nblocked_by: [0003]");
+    task("0003", "status: open\nblocked_by: [0001]");
+    task("0004", "status: open\nblocked_by: [0004]");
+    const issues = lintVault(makeConfig(dir), { only: "tasks" }).tasks.map((i) => i.issue);
+    assert.deepStrictEqual(issues, [
+      "blocking cycle: 0001 → 0002 → 0003 → 0001",
+      "blocking cycle: 0004 → 0004",
+    ]);
+  });
+
+  it("reports open children of a closed or archived parent, not closed ones", () => {
+    task("0001", "status: wont-do");
+    task("0002", "status: in-progress\nparent: 0001");
+    task("0003", "status: done\nparent: 0001");
+    write(dir, "backlog/archive/0004-t.md", "---\ntitle: T4\nstatus: open\n---\n");
+    task("0005", "status: open\nparent: 4");
+    const report = lintVault(makeConfig(dir), { only: "tasks" });
+    assert.deepStrictEqual(report.tasks, [
+      { filePath: "backlog/0002-t.md", issue: "open child of closed parent 0001 (wont-do)" },
+      { filePath: "backlog/0005-t.md", issue: "open child of closed parent 0004 (archived)" },
+    ]);
+  });
+
+  it("respects --scope", () => {
+    task("0001", "status: open\nparent: 0009");
+    assert.equal(
+      lintVault(makeConfig(dir), { only: "tasks", scope: "30-evergreen" }).tasks.length,
+      0
+    );
+    assert.equal(lintVault(makeConfig(dir), { only: "tasks", scope: "backlog" }).tasks.length, 1);
   });
 });

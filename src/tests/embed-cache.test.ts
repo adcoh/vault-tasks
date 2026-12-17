@@ -19,6 +19,9 @@ function task(id: string, title: string, body = ""): Task {
     body,
     filePath: `/vault/${id}.md`,
     slug: id,
+    parent: "",
+    blockedBy: [],
+    assignee: "",
     extraMeta: {},
   };
 }

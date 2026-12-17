@@ -1,8 +1,8 @@
 /**
  * Vault lint orchestrator.
  *
- * Walks the vault, builds the resolution index, runs the four checks
- * (broken / orphans / stale / drift), attaches "did you mean?" suggestions
+ * Walks the vault, builds the resolution index, runs the five checks
+ * (broken / orphans / stale / drift / tasks), attaches "did you mean?" suggestions
  * to broken links, and returns a LintReport. Read-only by design; never
  * writes to the vault.
  *
@@ -12,13 +12,16 @@
  * that subtree to look broken just because their target is outside it.
  */
 
-import { sep } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, resolve, sep } from "node:path";
+import { TaskStore } from "../store.js";
 import { toRelPosix } from "../paths.js";
 import type { Config } from "../config.js";
 import { findBrokenLinks } from "./checks/broken.js";
 import { findEvergreenDrift } from "./checks/drift.js";
 import { buildInboundMap, findOrphanEvergreens } from "./checks/orphans.js";
 import { findStaleReferences } from "./checks/stale.js";
+import { findTaskLinkIssues } from "./checks/task-links.js";
 import { collectLinks, readVaultFiles } from "./collect.js";
 import { buildIndex } from "./resolve.js";
 import { attachSuggestions, computeLeverageFixes } from "./suggest.js";
@@ -37,6 +40,7 @@ export { findBrokenLinks } from "./checks/broken.js";
 export { buildInboundMap, findOrphanEvergreens } from "./checks/orphans.js";
 export { findStaleReferences } from "./checks/stale.js";
 export { findEvergreenDrift } from "./checks/drift.js";
+export { findTaskLinkIssues } from "./checks/task-links.js";
 export { attachSuggestions, computeLeverageFixes } from "./suggest.js";
 export { formatHumanReport, formatJsonReport, formatSummaryLine } from "./report.js";
 
@@ -101,6 +105,7 @@ export function lintVault(config: Config, opts: LintOptions = {}): LintReport {
   const wantOrphans = !opts.only || opts.only === "orphans";
   const wantStale = !opts.only || opts.only === "stale";
   const wantDrift = !opts.only || opts.only === "drift";
+  const wantTasks = !opts.only || opts.only === "tasks";
 
   const broken = wantBroken ? findBrokenLinks(scopedLinks, index) : [];
   if (wantBroken && !opts.noSuggestions) {
@@ -118,20 +123,32 @@ export function lintVault(config: Config, opts: LintOptions = {}): LintReport {
     ? findEvergreenDrift(scopedFiles, evergreenDirRel, lint.evergreenConventions)
     : [];
 
+  // Guarded so linting a vault with no backlog never creates one (loadAll mkdirs).
+  const tasks =
+    wantTasks && existsSync(config.backlogDir)
+      ? findTaskLinkIssues(
+          new TaskStore(config).loadAll(true),
+          config.archiveStatuses,
+          (t) => resolve(dirname(t.filePath)) === resolve(config.archiveDir),
+          (t) => toRelPosix(t.filePath, config.vaultRoot)
+        ).filter((i) => inScope(i.filePath, scope))
+      : [];
+
   const summary = {
     broken: broken.length,
     orphans: orphans.length,
     stale: stale.length,
     drift: drift.length,
+    tasks: tasks.length,
   };
-  const hasIssues =
-    summary.broken > 0 || summary.orphans > 0 || summary.stale > 0 || summary.drift > 0;
+  const hasIssues = Object.values(summary).some((n) => n > 0);
 
   return {
     broken,
     orphans,
     stale,
     drift,
+    tasks,
     leverageFixes,
     warnings,
     summary,

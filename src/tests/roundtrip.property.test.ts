@@ -150,19 +150,26 @@ describe("task round-trip property (TaskStore)", () => {
     })
   );
 
-  forAll("update preserves unknown frontmatter fields (extraMeta)", (r, seed) =>
-    inTmpDir((dir) => {
-      const config = loadConfig(dir);
-      const store = new TaskStore(config);
-      const extra = genMeta(r);
-      for (const k of ["title", "status", "priority", "tags", "created", "source"]) delete extra[k];
-      const meta = { title: "x", status: "open", priority: "low", tags: [], ...extra };
-      store.create({ title: "seed" }); // ensures backlog dir + id 0001 exists
-      writeFileSync(join(config.backlogDir, "0002-prop.md"), writeFrontmatter(meta, "body\n"));
-      store.update("0002", { priority: "high" });
-      const found = store.find("0002");
-      assert.deepStrictEqual(found.extraMeta, extra, `seed=${seed}\n${JSON.stringify(meta)}`);
-      assert.equal(found.priority, "high");
-    })
+  forAll(
+    "update preserves parent, blocked_by, assignee and unknown fields (extraMeta)",
+    (r, seed) =>
+      inTmpDir((dir) => {
+        const config = loadConfig(dir);
+        const store = new TaskStore(config);
+        const extra = genMeta(r);
+        const known = ["title", "status", "priority", "tags", "created", "source"];
+        for (const k of [...known, "parent", "blocked_by", "assignee"]) delete extra[k];
+        const links = { parent: genString(r), blocked_by: genArray(r), assignee: genString(r) };
+        const meta = { title: "x", status: "open", priority: "low", tags: [], ...links, ...extra };
+        store.create({ title: "seed" }); // ensures backlog dir + id 0001 exists
+        writeFileSync(join(config.backlogDir, "0002-prop.md"), writeFrontmatter(meta, "body\n"));
+        store.update("0002", { priority: "high" });
+        const found = store.find("0002");
+        assert.deepStrictEqual(found.extraMeta, extra, `seed=${seed}\n${JSON.stringify(meta)}`);
+        assert.equal(found.priority, "high");
+        assert.equal(found.parent, links.parent);
+        assert.deepStrictEqual(found.blockedBy, links.blocked_by);
+        assert.equal(found.assignee, links.assignee);
+      })
   );
 });

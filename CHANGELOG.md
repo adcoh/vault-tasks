@@ -4,6 +4,26 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+### Added
+
+- **Sub-tasks, blocking links and a frontier query** (#35). Optional
+  frontmatter fields `parent`, `blocked_by` and `assignee`; files without them
+  are unchanged and nothing is written for them when empty.
+  - `vt new --parent <id> --blocked-by <id,id>`; `vt edit --parent`,
+    `--add-blocked-by`, `--remove-blocked-by`. Ids resolve across the backlog
+    and archive and are stored canonically.
+  - `vt claim <id> [--as <name>]` sets `assignee` and `in-progress`, and
+    refuses a task someone else claimed.
+  - `vt list --parent <id>` (children, creation order) and
+    `vt list --frontier <id>` (open, unclaimed children whose blockers are all
+    closed or archived).
+  - `vt show` lists children and blockers; `--json` on `list` and `show`.
+  - `vt lint` gains a `tasks` check: unknown ids, blocking cycles, open
+    children of a closed parent. The `SUMMARY:` line ends with `tasks:N`.
+  - Library: `TaskStore#children`, `#frontier`, `#claim`, `#links`,
+    `#isClosed`; `Task` gains `parent`, `blockedBy`, `assignee`.
+- `vt show` now prints an archived task instead of refusing (it is read-only).
+
 ### Changed
 
 - **`vt search` defaults to BM25.** Recall@5 on the paraphrase eval
