@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented here.
 
-## Unreleased
+## 0.7.0
 
 ### Added
 
@@ -23,6 +23,9 @@ All notable changes to this project will be documented here.
   - Library: `TaskStore#children`, `#frontier`, `#claim`, `#links`,
     `#isClosed`; `Task` gains `parent`, `blockedBy`, `assignee`.
 - `vt show` now prints an archived task instead of refusing (it is read-only).
+- Task writes (`update`, `claim`, `vt archive`) take an exclusive `<task>.md.lock`, so
+  concurrent agents can't overwrite each other; a writer that finds it held fails with
+  a retry message.
 
 ### Changed
 
