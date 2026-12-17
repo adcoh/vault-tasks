@@ -133,6 +133,17 @@ function taskToMarkdown(task: Task): string {
   return writeFrontmatter(meta, task.body);
 }
 
+/** Fields `TaskStore#update` can change. */
+export interface UpdateFields {
+  status?: string;
+  priority?: string;
+  tags?: string[];
+  parent?: string;
+  addBlockedBy?: string[];
+  removeBlockedBy?: string[];
+  assignee?: string;
+}
+
 export class TaskStore {
   constructor(public readonly config: Config) {}
 
@@ -428,21 +439,7 @@ export class TaskStore {
   claim(identifier: string, name: string): Task {
     const who = name.trim();
     if (!who) throw new Error("Pass a claimant name with --as <name>; got an empty one.");
-    // Exclusive lock file so two agents claiming at once can't both pass the
-    // "unclaimed" check and overwrite each other. `.md.lock` is never listed as a task.
-    const lock = `${this.find(identifier).filePath}.lock`;
-    let fd: number;
-    try {
-      fd = openSync(lock, "wx");
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "EEXIST") {
-        throw new Error(
-          `Retry the claim; another process is claiming this task (delete ${basename(lock)} if none is).`
-        );
-      }
-      throw err;
-    }
-    try {
+    return this.withLock(identifier, () => {
       const task = this.find(identifier); // re-read under the lock
       if (task.assignee === who) return task;
       if (task.assignee !== "") {
@@ -455,7 +452,30 @@ export class TaskStore {
           `Task '${task.id}' is ${task.status}; reopen it with vt edit ${task.id} --status open before claiming.`
         );
       }
-      return this.update(task.id, { status: "in-progress", assignee: who });
+      return this.updateLocked(task.id, { status: "in-progress", assignee: who });
+    });
+  }
+
+  /**
+   * Run a task's read-modify-write under an exclusive `<file>.md.lock`, so two
+   * writers (two claims, or a claim and an edit) can't overwrite each other.
+   * The lock file never matches the task filename pattern, so it is never listed.
+   */
+  private withLock<T>(identifier: string, fn: () => T): T {
+    const lock = `${this.find(identifier).filePath}.lock`;
+    let fd: number;
+    try {
+      fd = openSync(lock, "wx");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+        throw new Error(
+          `Retry; another process is writing this task (delete ${basename(lock)} if none is).`
+        );
+      }
+      throw err;
+    }
+    try {
+      return fn();
     } finally {
       closeSync(fd);
       rmSync(lock, { force: true });
@@ -466,18 +486,12 @@ export class TaskStore {
     return this.update(identifier, { status: newStatus });
   }
 
-  update(
-    identifier: string,
-    fields: {
-      status?: string;
-      priority?: string;
-      tags?: string[];
-      parent?: string;
-      addBlockedBy?: string[];
-      removeBlockedBy?: string[];
-      assignee?: string;
-    }
-  ): Task {
+  update(identifier: string, fields: UpdateFields): Task {
+    return this.withLock(identifier, () => this.updateLocked(identifier, fields));
+  }
+
+  /** `update` body; the caller holds the task's lock. */
+  private updateLocked(identifier: string, fields: UpdateFields): Task {
     const task = this.find(identifier);
     const self = taskIdKey(task.id);
 

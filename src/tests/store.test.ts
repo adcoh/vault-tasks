@@ -537,10 +537,11 @@ describe("TaskStore — parent, blocked_by, assignee", () => {
     assert.equal(store.find("1").assignee, "ada");
   });
 
-  it("claim refuses while another claim holds the lock, and cleans up its own", () => {
+  it("claim and update refuse while another writer holds the lock, and clean up their own", () => {
     const t = store.create({ title: "Work" });
     writeFileSync(`${t.filePath}.lock`, "");
-    assert.throws(() => store.claim("1", "bob"), /another process is claiming/);
+    assert.throws(() => store.claim("1", "bob"), /another process is writing/);
+    assert.throws(() => store.update("1", { priority: "high" }), /another process is writing/);
     assert.equal(store.find("1").assignee, "");
     rmSync(`${t.filePath}.lock`);
     store.claim("1", "bob");
