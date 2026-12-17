@@ -223,10 +223,11 @@ describe("@huggingface/transformers packaging", () => {
   // when a project adds it.
   it("is an optional peer dependency, not an optional or runtime dependency", async () => {
     const { readFileSync } = await import("node:fs");
-    const { join } = await import("node:path");
-    const pkg = JSON.parse(
-      readFileSync(join(import.meta.dirname, "..", "..", "package.json"), "utf-8")
-    );
+    const { dirname, join } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    // import.meta.dirname needs Node 20.11; engines allows 20.0.
+    const here = dirname(fileURLToPath(import.meta.url));
+    const pkg = JSON.parse(readFileSync(join(here, "..", "..", "package.json"), "utf-8"));
     const name = "@huggingface/transformers";
     assert.equal(pkg.optionalDependencies?.[name], undefined);
     assert.equal(pkg.dependencies?.[name], undefined);

@@ -342,9 +342,10 @@ function makeTransformersEmbedder(
         mod = (await import(moduleName)) as typeof mod;
       } catch (err) {
         throw new Error(
-          `Provider 'transformers' needs the optional package — run ` +
-            `\`npm i @huggingface/transformers\`, or switch [search] embedding_provider ` +
-            `to 'ollama'. (${(err as Error).message})`
+          `Provider 'transformers' needs the optional package — install it where ` +
+            `vt is installed: \`npm i -g @huggingface/transformers@^3\` for a global ` +
+            `vt, \`npm i @huggingface/transformers@^3\` in the project otherwise; or ` +
+            `switch [search] embedding_provider to 'ollama'. (${(err as Error).message})`
         );
       }
       const pipe = (await mod.pipeline("feature-extraction", model)) as (
