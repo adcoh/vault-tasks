@@ -566,6 +566,16 @@ describe("TaskStore — parent, blocked_by, assignee", () => {
     );
   });
 
+  it("archiveCompleted skips a task reopened after its scan", () => {
+    const s = new TaskStore({ ...makeConfig(dir), autoArchive: false });
+    const t = s.create({ title: "Reopened" });
+    // Stale scan says done; the file on disk is open (reopened in between).
+    const realLoadAll = s.loadAll.bind(s);
+    s.loadAll = (inc = false) => realLoadAll(inc).map((x) => ({ ...x, status: "done" }));
+    assert.deepStrictEqual(s.archiveCompleted(), []);
+    assert.equal(existsSync(t.filePath), true);
+  });
+
   it("claim rejects an empty name", () => {
     store.create({ title: "Work" });
     assert.throws(() => store.claim("1", "  "), /name/);
