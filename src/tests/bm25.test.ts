@@ -15,6 +15,9 @@ function task(overrides: Partial<Task>): Task {
     body: overrides.body ?? "",
     filePath: overrides.filePath ?? `/tmp/${overrides.id ?? "0000"}.md`,
     slug: overrides.id ?? "0000",
+    parent: "",
+    blockedBy: [],
+    assignee: "",
     extraMeta: {},
   };
 }

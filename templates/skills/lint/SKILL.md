@@ -15,7 +15,8 @@ output into a triage.
 ## Steps
 
 1. Run the mechanical checks. The CLI does broken wikilinks, orphan
-   evergreens, stale references, and convention drift in one pass:
+   evergreens, stale references, convention drift, and task links
+   (`parent`/`blocked_by` ids, blocking cycles) in one pass:
    ```bash
    vt lint
    ```

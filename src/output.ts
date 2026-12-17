@@ -52,6 +52,12 @@ export function sortByPriority(tasks: Task[]): Task[] {
   });
 }
 
+/** A task as `--json` output: every frontmatter field, `path` relative to the vault, no body. */
+export function taskToJson(task: Task, path: string): Record<string, unknown> {
+  const { filePath: _filePath, slug: _slug, body: _body, ...fields } = task;
+  return { ...fields, path };
+}
+
 export function formatTaskTable(tasks: Task[]): string {
   if (tasks.length === 0) return "No tasks found.";
 

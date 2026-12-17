@@ -53,6 +53,14 @@ function resolveBody(
   return { body };
 }
 
+/** `"2, 3,"` → `["2", "3"]`; undefined stays undefined. */
+export function splitIds(raw: string | undefined): string[] | undefined {
+  return raw
+    ?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export function cmdNew(
   config: Config,
   args: {
@@ -64,6 +72,8 @@ export function cmdNew(
     bodyFile?: string;
     commit?: boolean;
     noDedupe?: boolean;
+    parent?: string;
+    blockedBy?: string;
   }
 ): void {
   const resolved = resolveBody(args.body, args.bodyFile);
@@ -107,6 +117,8 @@ export function cmdNew(
     tags,
     source: args.source,
     body: resolved.body,
+    parent: args.parent,
+    blockedBy: splitIds(args.blockedBy),
   });
 
   console.log(`Created: ${store.relativePath(task.filePath)}`);

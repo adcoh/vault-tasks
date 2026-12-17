@@ -1,6 +1,6 @@
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Config } from "../config.js";
@@ -419,5 +419,232 @@ describe("parseTaskIdFromFilename", () => {
   it("rejects non-.md files", () => {
     assert.equal(parseTaskIdFromFilename("0001-title.txt"), null);
     assert.equal(parseTaskIdFromFilename("0001-title"), null);
+  });
+});
+
+describe("TaskStore — parent, blocked_by, assignee", () => {
+  let dir: string;
+  let store: TaskStore;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "vt-links-"));
+    store = new TaskStore(makeConfig(dir));
+  });
+
+  it("defaults the new fields and writes nothing for them", () => {
+    const t = store.create({ title: "Plain" });
+    assert.equal(t.parent, "");
+    assert.deepStrictEqual(t.blockedBy, []);
+    assert.equal(t.assignee, "");
+    const text = readFileSync(t.filePath, "utf-8");
+    assert.ok(!/parent|blocked_by|assignee/.test(text), text);
+  });
+
+  it("create resolves --parent and --blocked-by refs to canonical ids", () => {
+    store.create({ title: "Map" });
+    store.create({ title: "Blocker" });
+    const child = store.create({ title: "Child", parent: "1", blockedBy: ["2", "Map"] });
+    assert.equal(child.parent, "0001");
+    assert.deepStrictEqual(child.blockedBy, ["0002", "0001"]);
+    const found = store.find("3");
+    assert.equal(found.parent, "0001");
+    assert.deepStrictEqual(found.blockedBy, ["0002", "0001"]);
+    assert.deepStrictEqual(found.extraMeta, {});
+  });
+
+  it("create rejects an unknown ref and writes no file", () => {
+    assert.throws(() => store.create({ title: "Orphan", parent: "99" }), /No task matching '99'/);
+    assert.throws(
+      () => store.create({ title: "Orphan", blockedBy: ["98"] }),
+      /No task matching '98'/
+    );
+    assert.deepStrictEqual(store.loadAll(), []);
+  });
+
+  it("reads assignee from frontmatter as a first-class field", () => {
+    mkdirSync(join(dir, "backlog"), { recursive: true });
+    writeFileSync(
+      join(dir, "backlog", "0001-x.md"),
+      "---\ntitle: X\nstatus: open\nassignee: ada\nblocked_by: 0002\n---\n"
+    );
+    const t = store.find("1");
+    assert.equal(t.assignee, "ada");
+    assert.deepStrictEqual(t.blockedBy, ["0002"]); // scalar normalised to a list
+    assert.deepStrictEqual(t.extraMeta, {});
+  });
+
+  it("update sets parent and adds/removes blockers without duplicates", () => {
+    store.create({ title: "A" });
+    store.create({ title: "B" });
+    store.create({ title: "C" });
+    store.update("3", { parent: "1", addBlockedBy: ["2", "2"] });
+    assert.deepStrictEqual(store.find("3").blockedBy, ["0002"]);
+    assert.equal(store.find("3").parent, "0001");
+    store.update("3", { addBlockedBy: ["1"] });
+    store.update("3", { removeBlockedBy: ["2"] });
+    assert.deepStrictEqual(store.find("3").blockedBy, ["0001"]);
+  });
+
+  it("update refuses self-links and removing a blocker that is not there", () => {
+    store.create({ title: "A" });
+    store.create({ title: "B" });
+    assert.throws(() => store.update("1", { parent: "1" }), /cannot be its own parent/);
+    assert.throws(() => store.update("1", { addBlockedBy: ["1"] }), /cannot block itself/);
+    assert.throws(() => store.update("1", { removeBlockedBy: ["2"] }), /is not blocked by '2'/);
+  });
+
+  it("update can remove a blocker id that no longer names a task", () => {
+    mkdirSync(join(dir, "backlog"), { recursive: true });
+    writeFileSync(
+      join(dir, "backlog", "0001-x.md"),
+      "---\ntitle: X\nstatus: open\nblocked_by: [0042]\n---\n"
+    );
+    store.update("1", { removeBlockedBy: ["0042"] });
+    assert.deepStrictEqual(store.find("1").blockedBy, []);
+  });
+
+  it("remove-blocked-by drops every stored form of the same id", () => {
+    mkdirSync(join(dir, "backlog"), { recursive: true });
+    store.create({ title: "Blocker" });
+    writeFileSync(
+      join(dir, "backlog", "0002-x.md"),
+      "---\ntitle: X\nstatus: open\nblocked_by: [0001, '1', 0003]\n---\n"
+    );
+    store.update("2", { removeBlockedBy: ["1"] });
+    assert.deepStrictEqual(store.find("2").blockedBy, ["0003"]);
+  });
+
+  it("orders sequential ids before ULIDs (strategy switched mid-vault)", () => {
+    mkdirSync(join(dir, "backlog"), { recursive: true });
+    writeFileSync(join(dir, "backlog", "0001-map.md"), "---\ntitle: Map\n---\n");
+    writeFileSync(
+      join(dir, "backlog", "01HZZZZZZZZZZZZZZZZZZZZZZZ-new.md"),
+      "---\ntitle: N\nparent: 0001\n---\n"
+    );
+    writeFileSync(join(dir, "backlog", "0002-old.md"), "---\ntitle: O\nparent: 0001\n---\n");
+    assert.deepStrictEqual(
+      store.children("1").map((t) => t.id),
+      ["0002", "01HZZZZZZZZZZZZZZZZZZZZZZZ"]
+    );
+  });
+
+  it("claim sets assignee and in-progress, and refuses a second claimant", () => {
+    store.create({ title: "Work" });
+    const t = store.claim("1", "ada");
+    assert.equal(t.assignee, "ada");
+    assert.equal(t.status, "in-progress");
+    assert.throws(() => store.claim("1", "bob"), /already claimed by ada/);
+    assert.equal(store.find("1").assignee, "ada");
+  });
+
+  it("claim and update refuse while another writer holds the lock, and clean up their own", () => {
+    const t = store.create({ title: "Work" });
+    writeFileSync(`${t.filePath}.lock`, "");
+    assert.throws(() => store.claim("1", "bob"), /another process is writing/);
+    assert.throws(() => store.update("1", { priority: "high" }), /another process is writing/);
+    assert.equal(store.find("1").assignee, "");
+    rmSync(`${t.filePath}.lock`);
+    store.claim("1", "bob");
+    assert.equal(existsSync(`${t.filePath}.lock`), false);
+    assert.deepStrictEqual(
+      store.loadAll().map((x) => x.id),
+      ["0001"]
+    );
+  });
+
+  it("archiveCompleted takes the task lock before moving a task", () => {
+    const s = new TaskStore({ ...makeConfig(dir), autoArchive: false });
+    const t = s.create({ title: "Finished" });
+    s.setStatus("1", "done");
+    writeFileSync(`${t.filePath}.lock`, "");
+    assert.throws(() => s.archiveCompleted(), /another process is writing/);
+    assert.equal(existsSync(t.filePath), true);
+    rmSync(`${t.filePath}.lock`);
+    assert.deepStrictEqual(
+      s.archiveCompleted().map((x) => x.id),
+      ["0001"]
+    );
+  });
+
+  it("archiveCompleted skips a task reopened after its scan", () => {
+    const s = new TaskStore({ ...makeConfig(dir), autoArchive: false });
+    const t = s.create({ title: "Reopened" });
+    // Stale scan says done; the file on disk is open (reopened in between).
+    const realLoadAll = s.loadAll.bind(s);
+    s.loadAll = (inc = false) => realLoadAll(inc).map((x) => ({ ...x, status: "done" }));
+    assert.deepStrictEqual(s.archiveCompleted(), []);
+    assert.equal(existsSync(t.filePath), true);
+  });
+
+  it("claim rejects an empty name", () => {
+    store.create({ title: "Work" });
+    assert.throws(() => store.claim("1", "  "), /name/);
+  });
+
+  it("children returns tasks of a parent in creation order, across the archive", () => {
+    store.create({ title: "Map" });
+    store.create({ title: "Other" });
+    store.create({ title: "Kid one", parent: "1" });
+    store.create({ title: "Unrelated", parent: "2" });
+    store.create({ title: "Kid two", parent: "1" });
+    store.setStatus("3", "done"); // archived
+    assert.deepStrictEqual(
+      store.children("1").map((t) => t.id),
+      ["0003", "0005"]
+    );
+  });
+
+  it("frontier: open, unclaimed children whose blockers are all resolved", () => {
+    store.create({ title: "Map" }); // 1
+    store.create({ title: "Step a", parent: "1" }); // 2: no blockers → frontier
+    store.create({ title: "Step b", parent: "1", blockedBy: ["2"] }); // 3: blocked by open 2
+    store.create({ title: "Step c", parent: "1", blockedBy: ["3"] }); // 4: chain behind 3
+    store.create({ title: "Prereq", parent: "1" }); // 5
+    store.create({ title: "Step d", parent: "1", blockedBy: ["5"] }); // 6: blocker gets archived
+    store.create({ title: "Step e", parent: "1" }); // 7: claimed → excluded
+    store.setStatus("5", "done");
+    store.claim("7", "ada");
+    assert.deepStrictEqual(
+      store.frontier("1").map((t) => t.id),
+      ["0002", "0006"]
+    );
+    store.setStatus("2", "done");
+    assert.deepStrictEqual(
+      store.frontier("1").map((t) => t.id),
+      ["0003", "0006"]
+    );
+  });
+
+  it("frontier treats a blocker id that names no task as unresolved", () => {
+    mkdirSync(join(dir, "backlog"), { recursive: true });
+    store.create({ title: "Map" });
+    writeFileSync(
+      join(dir, "backlog", "0002-x.md"),
+      "---\ntitle: X\nstatus: open\nparent: 0001\nblocked_by: [0099]\n---\n"
+    );
+    assert.deepStrictEqual(store.frontier("1"), []);
+  });
+
+  it("frontier counts a done-but-unarchived blocker as resolved", () => {
+    const s = new TaskStore({ ...makeConfig(dir), autoArchive: false });
+    s.create({ title: "Map" });
+    s.create({ title: "Blocker", parent: "1" });
+    s.create({ title: "Blocked", parent: "1", blockedBy: ["2"] });
+    s.setStatus("2", "wont-do");
+    assert.deepStrictEqual(
+      s.frontier("1").map((t) => t.id),
+      ["0003"]
+    );
+  });
+
+  it("orders numeric ids numerically past the pad width", () => {
+    mkdirSync(join(dir, "backlog"), { recursive: true });
+    writeFileSync(join(dir, "backlog", "0001-map.md"), "---\ntitle: Map\n---\n");
+    writeFileSync(join(dir, "backlog", "10000-late.md"), "---\ntitle: L\nparent: 0001\n---\n");
+    writeFileSync(join(dir, "backlog", "9999-early.md"), "---\ntitle: E\nparent: '1'\n---\n");
+    assert.deepStrictEqual(
+      store.children("1").map((t) => t.id),
+      ["9999", "10000"]
+    );
   });
 });

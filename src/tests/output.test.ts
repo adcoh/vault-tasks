@@ -23,6 +23,9 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     body: "",
     filePath: "/tmp/0001-test.md",
     slug: "0001-test",
+    parent: "",
+    blockedBy: [],
+    assignee: "",
     extraMeta: {},
     ...overrides,
   };

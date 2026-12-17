@@ -604,7 +604,7 @@ describe("CLI error handling", () => {
     writeFileSync(join(dir, "doc.md"), "[[ghost]]\n", "utf-8");
     const result = run(["lint", "--quiet"], dir);
     assert.equal(result.exitCode, 1);
-    assert.equal(result.stdout.trim(), "SUMMARY: broken:1 orphans:0 stale:0 drift:0");
+    assert.equal(result.stdout.trim(), "SUMMARY: broken:1 orphans:0 stale:0 drift:0 tasks:0");
   });
 
   it("lint --json emits valid JSON with full report", () => {
@@ -1050,5 +1050,159 @@ describe("CLI config validation", () => {
       !/^\s*at\s+/m.test(result.stderr),
       "stderr must not contain a stack trace; got:\n" + result.stderr
     );
+  });
+});
+
+describe("CLI sub-tasks, blockers, claim, frontier", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "vt-cli-links-"));
+    run(["init"], dir);
+    writeSequentialConfig(dir);
+    run(["new", "Map", "--no-dedupe"], dir); // 0001
+    run(["new", "Alpha step", "--parent", "1", "--no-dedupe"], dir); // 0002
+    run(["new", "Beta step", "--parent", "1", "--blocked-by", "2", "--no-dedupe"], dir); // 0003
+    run(["new", "Gamma step", "--parent=1", "--blocked-by=2,3", "--no-dedupe"], dir); // 0004
+  });
+
+  it("new writes parent and blocked_by as canonical ids", () => {
+    const shown = JSON.parse(run(["show", "4", "--json"], dir).stdout);
+    assert.equal(shown.parent, "0001");
+    assert.deepStrictEqual(shown.blockedBy, ["0002", "0003"]);
+  });
+
+  it("new with an unknown --parent fails and creates nothing", () => {
+    const r = run(["new", "Lost", "--parent", "77", "--no-dedupe"], dir);
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stderr, /No task matching '77'/);
+    assert.equal(readdirSync(join(dir, "backlog")).filter((f) => f.endsWith(".md")).length, 4);
+  });
+
+  it("list --parent lists children in creation order", () => {
+    const r = run(["list", "--parent", "1", "--json"], dir);
+    assert.equal(r.exitCode, 0);
+    assert.deepStrictEqual(
+      JSON.parse(r.stdout).map((t: { id: string }) => t.id),
+      ["0002", "0003", "0004"]
+    );
+  });
+
+  it("list --frontier follows a chain of blockers and an archived blocker", () => {
+    const ids = (): string[] =>
+      JSON.parse(run(["list", "--frontier", "1", "--json"], dir).stdout).map(
+        (t: { id: string }) => t.id
+      );
+    assert.deepStrictEqual(ids(), ["0002"]);
+    run(["done", "2"], dir); // archived
+    assert.deepStrictEqual(ids(), ["0003"]);
+    run(["claim", "3", "--as", "ada"], dir);
+    assert.deepStrictEqual(ids(), []);
+    run(["done", "3"], dir);
+    assert.deepStrictEqual(ids(), ["0004"]);
+  });
+
+  it("list --frontier prints a table without --json", () => {
+    const r = run(["list", "--frontier", "1"], dir);
+    assert.equal(r.exitCode, 0);
+    assert.match(r.stdout, /Alpha step/);
+    assert.doesNotMatch(r.stdout, /Beta step/);
+  });
+
+  it("list --parent and --frontier together is an error", () => {
+    const r = run(["list", "--parent", "1", "--frontier", "1"], dir);
+    assert.equal(r.exitCode, 1);
+    assert.match(r.stderr, /either --parent or --frontier/);
+  });
+
+  it("list --json without filters returns active tasks", () => {
+    const tasks = JSON.parse(run(["list", "--json"], dir).stdout);
+    assert.equal(tasks.length, 4);
+    assert.equal(tasks[0].path, "backlog/0001-map.md");
+    assert.equal(tasks[0].body, undefined);
+  });
+
+  it("edit --parent / --add-blocked-by / --remove-blocked-by", () => {
+    run(["new", "Other map", "--no-dedupe"], dir); // 0005
+    assert.equal(run(["edit", "2", "--parent", "5", "--add-blocked-by", "4"], dir).exitCode, 0);
+    let t = JSON.parse(run(["show", "2", "--json"], dir).stdout);
+    assert.equal(t.parent, "0005");
+    assert.deepStrictEqual(t.blockedBy, ["0004"]);
+    assert.equal(run(["edit", "2", "--remove-blocked-by", "4"], dir).exitCode, 0);
+    t = JSON.parse(run(["show", "2", "--json"], dir).stdout);
+    assert.deepStrictEqual(t.blockedBy, []);
+  });
+
+  it("claim sets assignee and in-progress; a second claimant is refused", () => {
+    const r = run(["claim", "2", "--as", "ada"], dir);
+    assert.equal(r.exitCode, 0);
+    assert.match(r.stdout, /claimed by ada/);
+    const t = JSON.parse(run(["show", "2", "--json"], dir).stdout);
+    assert.equal(t.assignee, "ada");
+    assert.equal(t.status, "in-progress");
+    const again = run(["claim", "2", "--as", "bob"], dir);
+    assert.equal(again.exitCode, 1);
+    assert.match(again.stderr, /already claimed by ada/);
+    const same = run(["claim", "2", "--as", "ada"], dir);
+    assert.equal(same.exitCode, 0);
+    assert.match(same.stdout, /already claimed by ada/);
+  });
+
+  it("show lists children and blockers with their status", () => {
+    run(["done", "2"], dir);
+    const map = run(["show", "1"], dir);
+    assert.match(
+      map.stdout,
+      /Children:\n {2}0002 \[done\] Alpha step\n {2}0003 \[open\] Beta step/
+    );
+    const gamma = run(["show", "4"], dir);
+    assert.match(
+      gamma.stdout,
+      /Blocked by:\n {2}0002 \[done\] Alpha step\n {2}0003 \[open\] Beta step/
+    );
+  });
+
+  it("show --json includes body, children and blockers", () => {
+    const t = JSON.parse(run(["show", "1", "--json"], dir).stdout);
+    assert.equal(t.id, "0001");
+    assert.match(t.body, /# Map/);
+    assert.deepStrictEqual(
+      t.children.map((c: { id: string; status: string }) => [c.id, c.status]),
+      [
+        ["0002", "open"],
+        ["0003", "open"],
+        ["0004", "open"],
+      ]
+    );
+    const g = JSON.parse(run(["show", "4", "--json"], dir).stdout);
+    assert.deepStrictEqual(
+      g.blockers.map((b: { id: string; resolved: boolean }) => [b.id, b.resolved]),
+      [
+        ["0002", false],
+        ["0003", false],
+      ]
+    );
+  });
+
+  it("show works on an archived task", () => {
+    run(["done", "2"], dir);
+    const r = run(["show", "2", "--json"], dir);
+    assert.equal(r.exitCode, 0);
+    assert.equal(JSON.parse(r.stdout).status, "done");
+  });
+
+  it("lint reports unknown ids, blocking cycles and open children of a closed parent", () => {
+    run(["edit", "2", "--add-blocked-by", "4"], dir); // 2 → 4 → 2 cycle
+    writeFileSync(
+      join(dir, "backlog", "0005-ghost.md"),
+      "---\ntitle: Ghost\nstatus: open\nparent: 0042\n---\n"
+    );
+    run(["done", "1"], dir); // parent closed with open children
+    const r = run(["lint", "--only", "tasks", "--json"], dir);
+    assert.equal(r.exitCode, 1);
+    const issues = JSON.parse(r.stdout).tasks.map((i: { issue: string }) => i.issue);
+    assert.ok(issues.includes("parent '0042' names no task"), issues.join("\n"));
+    assert.ok(issues.includes("blocking cycle: 0002 → 0004 → 0002"), issues.join("\n"));
+    assert.ok(issues.includes("open child of closed parent 0001 (done)"), issues.join("\n"));
   });
 });

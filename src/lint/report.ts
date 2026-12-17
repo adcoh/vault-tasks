@@ -14,8 +14,8 @@ function formatSimilarity(n: number): string {
 }
 
 export function formatSummaryLine(report: LintReport): string {
-  const { broken, orphans, stale, drift } = report.summary;
-  return `SUMMARY: broken:${broken} orphans:${orphans} stale:${stale} drift:${drift}`;
+  const { broken, orphans, stale, drift, tasks } = report.summary;
+  return `SUMMARY: broken:${broken} orphans:${orphans} stale:${stale} drift:${drift} tasks:${tasks}`;
 }
 
 export function formatHumanReport(report: LintReport): string {
@@ -83,6 +83,12 @@ export function formatHumanReport(report: LintReport): string {
   out.push(`=== CONVENTION DRIFT (${report.drift.length}) ===`);
   for (const d of report.drift) {
     out.push(`  ${d.filePath}: ${d.issues.join(", ")}`);
+  }
+  out.push("");
+
+  out.push(`=== TASK LINKS (${report.tasks.length}) ===`);
+  for (const t of report.tasks) {
+    out.push(`  ${t.filePath}: ${t.issue}`);
   }
   out.push("");
 

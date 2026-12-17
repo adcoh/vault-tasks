@@ -55,17 +55,18 @@ vt done 1
 
 | Command | Description |
 |---|---|
-| `vt new <title>` | Create a task. Options: `--priority`, `--tags`, `--source`, `--commit` |
-| `vt list` | List open tasks. Options: `--status`, `--priority`, `--tag`, `--all` |
+| `vt new <title>` | Create a task. Options: `--priority`, `--tags`, `--source`, `--commit`, `--parent <id>`, `--blocked-by <id,id>` |
+| `vt list` | List open tasks. Options: `--status`, `--priority`, `--tag`, `--all`, `--parent <id>` (children, in creation order), `--frontier <id>` (see [Sub-tasks](#sub-tasks-and-blocking)), `--json` |
 | `vt search <keyword>` | Search titles, tags and body text, BM25-ranked. `--all` includes archived. `--mode bm25\|keyword\|semantic\|hybrid` (default `bm25`; `keyword` = exact substring); `--like <id>` finds similar tasks; `--limit N` caps results. See [Semantic search](#semantic-search) |
-| `vt show <id>` | Print full task file |
+| `vt show <id>` | Print full task file, then its children and blockers with their status. `--json` for skills |
 | `vt start <id>` | Set status to `in-progress` |
 | `vt done <id>` | Set status to `done` (auto-archives) |
-| `vt edit <id>` | Update fields: `--status`, `--priority`, `--tags` |
+| `vt edit <id>` | Update fields: `--status`, `--priority`, `--tags`, `--parent <id>`, `--add-blocked-by <id,id>`, `--remove-blocked-by <id,id>` |
+| `vt claim <id>` | Set `assignee` (`--as <name>`, default the OS user) and status `in-progress`; refuses a task someone else claimed |
 | `vt stale` | List open tasks older than 14 days. `--days` to customize |
 | `vt archive` | Move all completed tasks to the archive directory |
 | `vt tags` | List all tags and their counts |
-| `vt lint` | Audit the vault: broken wikilinks, orphan evergreens, stale refs, drift. `--only`, `--scope`, `--json`, `--quiet`, `--no-suggestions` |
+| `vt lint` | Audit the vault: broken wikilinks, orphan evergreens, stale refs, drift, task links (`tasks`). `--only`, `--scope`, `--json`, `--quiet`, `--no-suggestions` |
 | `vt init` | Initialize config and backlog directory |
 | `vt install-skills` | Install Claude Code skills and rules. `--install`, `--list`, `--update` |
 
@@ -97,7 +98,34 @@ After OAuth callback, users are redirected to `/` instead of the page they came 
 - **Tags**: freeform, filterable via `vt list --tag`
 - **Source**: where the task was noticed (supports `[[wikilinks]]`)
 
-Extra frontmatter fields (e.g. `due`, `assignee`) are preserved through all operations.
+- **Parent** (optional): `parent: <id>` makes this task a child of that one (a map, an epic)
+- **Blocked by** (optional): `blocked_by: [<id>, ...]` — tasks that must close first
+- **Assignee** (optional): `assignee: <name>`, set by `vt claim`
+
+Extra frontmatter fields (e.g. `due`) are preserved through all operations.
+
+## Sub-tasks and blocking
+
+With `[id] strategy = "sequential"` (with the default ULIDs, pass the id `vt new` prints):
+
+```bash
+vt new "Ship billing" --tags map                   # 0001, the map
+vt new "Schema" --parent 1                         # 0002
+vt new "API" --parent 1 --blocked-by 2             # 0003
+vt list --frontier 1 --json                        # → [0002]
+vt claim 2 --as agent-a                            # assignee + in-progress
+vt done 2                                          # archived → 0003 joins the frontier
+```
+
+**Frontier rule.** `vt list --frontier <id>` lists the children of `<id>` that
+have status `open`, no `assignee`, and whose every `blocked_by` task is closed:
+status `done`/`wont-do` (your `archive_statuses`) or filed in the archive. A
+blocker id that names no task keeps its child blocked.
+
+Ids are stored canonically (`0042`, or the full ULID) and resolve across the
+backlog and its archive. `vt lint --only tasks` reports a `parent` or
+`blocked_by` id that names no task, a blocking cycle, and an open child of a
+closed parent.
 
 ## Configuration
 
@@ -170,8 +198,16 @@ const results = store.search("login");
 const stale = store.stale(14);
 const tags = store.allTags();
 
+// Sub-tasks and blocking
+const child = store.create({ title: "Step", parent: task.id, blockedBy: [] });
+const ready = store.frontier(task.id); // open, unblocked, unclaimed children
+store.claim(child.id, "agent-a");
+
 // Update
-store.update(task, { status: "done", priority: "low", tags: ["api", "shipped"] });
+store.update(task.id, { status: "done", priority: "low", tags: ["api", "shipped"] });
+const blocker = store.create({ title: "Prereq" });
+store.update(child.id, { addBlockedBy: [blocker.id] });
+store.update(child.id, { removeBlockedBy: [blocker.id] });
 store.archiveCompleted();
 ```
 
@@ -184,7 +220,7 @@ store.archiveCompleted();
 - `lintVault` -- run all lint checks; returns a `LintReport`
 - Lower-level lint primitives: `buildIndex`, `resolveTarget`,
   `collectWikilinks`, `findBrokenLinks`, `findOrphanEvergreens`,
-  `findStaleReferences`, `findEvergreenDrift`, `attachSuggestions`
+  `findStaleReferences`, `findEvergreenDrift`, `findTaskLinkIssues`, `attachSuggestions`
 - Types: `Task`, `CreateTaskOpts`, `Config`, `LintReport`, `LintOptions`,
   `WikiLink`, `VaultFile`, `BrokenEntry`, `Suggestion`, `SearchHit`,
   `SearchMode`, `SearchOptions`

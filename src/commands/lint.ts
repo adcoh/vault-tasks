@@ -3,7 +3,13 @@ import { lintVault } from "../lint/index.js";
 import { formatHumanReport, formatJsonReport, formatSummaryLine } from "../lint/report.js";
 import type { CheckName } from "../lint/types.js";
 
-const VALID_CHECKS: ReadonlySet<CheckName> = new Set(["broken", "orphans", "stale", "drift"]);
+const VALID_CHECKS: ReadonlySet<CheckName> = new Set([
+  "broken",
+  "orphans",
+  "stale",
+  "drift",
+  "tasks",
+]);
 
 interface LintCmdArgs {
   only?: string;
@@ -18,7 +24,9 @@ export function cmdLint(config: Config, args: LintCmdArgs): void {
   if (args.only !== undefined) {
     const v = args.only.toLowerCase();
     if (!VALID_CHECKS.has(v as CheckName)) {
-      console.error(`Error: --only must be one of broken|orphans|stale|drift (got '${args.only}')`);
+      console.error(
+        `Error: --only must be one of broken|orphans|stale|drift|tasks (got '${args.only}')`
+      );
       process.exitCode = 2;
       return;
     }

@@ -2,6 +2,7 @@
 
 import { loadConfig } from "./config.js";
 import { cmdArchive } from "./commands/archive.js";
+import { cmdClaim } from "./commands/claim.js";
 import { cmdDone } from "./commands/done.js";
 import { cmdEdit } from "./commands/edit.js";
 import { cmdInit } from "./commands/init.js";
@@ -21,13 +22,15 @@ Usage: vt <command> [options]
 
 Commands:
   new <title>           Create a new task
-  list                  List tasks
+  list                  List tasks (--parent <id> children, --frontier <id> ready children)
   search <keyword>      Search tasks, BM25-ranked (--mode bm25|keyword|semantic|hybrid, --like <id>, --limit N)
   stale                 List stale open tasks
-  show <id>             Show full task
+  show <id>             Show full task, its children and blockers
   done <id>             Mark task as done
   start <id>            Mark task as in-progress
-  edit <id>             Edit task fields (--status, --priority, --tags)
+  claim <id>            Set assignee (--as <name>) and status in-progress
+  edit <id>             Edit task fields (--status, --priority, --tags, --parent,
+                        --add-blocked-by, --remove-blocked-by)
   archive               Move completed tasks to archive
   tags                  List all tags in use
   lint                  Audit the vault for broken wikilinks, orphans, stale refs, drift
@@ -42,6 +45,12 @@ Options (vary by command):
   --body-file           Task body read from file path
   --commit              Git commit after creating
   --no-dedupe           Skip duplicate detection (new)
+  --parent              Parent task id (new, edit); list its children (list)
+  --blocked-by          Comma-separated ids that block this task (new)
+  --add-blocked-by      Comma-separated blocker ids to add (edit)
+  --remove-blocked-by   Comma-separated blocker ids to remove (edit)
+  --frontier            List open, unblocked, unclaimed children of <id> (list)
+  --as                  Claimant name (claim; default: OS user name)
   --status              Filter or set status
   --tag                 Filter by tag
   --all, -a             Include done/archived tasks (list, search)
@@ -49,9 +58,9 @@ Options (vary by command):
   --days, -d            Stale threshold in days (default: 14)
   --list                List available skills
   --update              Overwrite existing skill files
-  --only                Run a single lint check (broken|orphans|stale|drift)
+  --only                Run a single lint check (broken|orphans|stale|drift|tasks)
   --scope               Restrict lint to files under <dir>
-  --json                Machine-readable lint output
+  --json                Machine-readable output (list, show, lint)
   --quiet               Print only the lint SUMMARY line
   --no-suggestions      Skip "did you mean?" suggestions in lint
   --mode                Search mode: bm25 (default), keyword, semantic, or hybrid
@@ -90,6 +99,12 @@ const VALUE_FLAGS = new Set([
   "mode",
   "like",
   "limit",
+  "parent",
+  "blocked-by",
+  "add-blocked-by",
+  "remove-blocked-by",
+  "frontier",
+  "as",
 ]);
 
 const VALUE_FLAG_HINTS: Record<string, string> = {
@@ -101,11 +116,17 @@ const VALUE_FLAG_HINTS: Record<string, string> = {
   status: "open, in-progress, done, or wont-do",
   tag: "a tag name",
   days: "a positive integer",
-  only: "broken|orphans|stale|drift",
+  only: "broken|orphans|stale|drift|tasks",
   scope: "a directory",
   mode: "keyword, bm25, semantic, or hybrid",
   like: "a task id (e.g. 0042 or 01HXY...)",
   limit: "a positive integer",
+  parent: "a task id (e.g. 0042)",
+  "blocked-by": "comma-separated task ids",
+  "add-blocked-by": "comma-separated task ids",
+  "remove-blocked-by": "comma-separated task ids",
+  frontier: "a parent task id (e.g. 0042)",
+  as: "a claimant name",
 };
 
 function missingValueError(key: string): Error {
@@ -326,6 +347,8 @@ async function main(): Promise<void> {
           bodyFile: args["body-file"] as string | undefined,
           commit: args["commit"] === true,
           noDedupe: args["no-dedupe"] === true,
+          parent: args["parent"] as string | undefined,
+          blockedBy: args["blocked-by"] as string | undefined,
         });
         break;
 
@@ -335,6 +358,9 @@ async function main(): Promise<void> {
           priority: (args["priority"] as string | undefined)?.toLowerCase(),
           tag: args["tag"] as string | undefined,
           all: args["all"] === true,
+          parent: args["parent"] as string | undefined,
+          frontier: args["frontier"] as string | undefined,
+          json: args["json"] === true,
         });
         break;
 
@@ -373,7 +399,7 @@ async function main(): Promise<void> {
           process.exitCode = 1;
           return;
         }
-        cmdShow(config, { identifier: positional[0] });
+        cmdShow(config, { identifier: positional[0], json: args["json"] === true });
         break;
 
       case "done":
@@ -394,10 +420,19 @@ async function main(): Promise<void> {
         cmdStart(config, { identifier: positional[0] });
         break;
 
+      case "claim":
+        if (!positional[0]) {
+          console.error("Usage: vt claim <id-or-substring> [--as NAME]");
+          process.exitCode = 1;
+          return;
+        }
+        cmdClaim(config, { identifier: positional[0], as: args["as"] as string | undefined });
+        break;
+
       case "edit":
         if (!positional[0]) {
           console.error(
-            "Usage: vt edit <id-or-substring> [--status S] [--priority P] [--tags t1,t2]"
+            "Usage: vt edit <id-or-substring> [--status S] [--priority P] [--tags t1,t2] [--parent ID] [--add-blocked-by IDS] [--remove-blocked-by IDS]"
           );
           process.exitCode = 1;
           return;
@@ -407,6 +442,9 @@ async function main(): Promise<void> {
           status: (args["status"] as string | undefined)?.toLowerCase(),
           priority: (args["priority"] as string | undefined)?.toLowerCase(),
           tags: args["tags"] as string | undefined,
+          parent: args["parent"] as string | undefined,
+          addBlockedBy: args["add-blocked-by"] as string | undefined,
+          removeBlockedBy: args["remove-blocked-by"] as string | undefined,
         });
         break;
 
