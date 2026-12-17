@@ -290,10 +290,13 @@ embedding_model = "nomic-embed-text"   # also: mxbai-embed-large (1024d), all-mi
 - **Other local servers**: set `embedding_provider` to `lmstudio` or `llamacpp`
   (OpenAI-compatible `/v1/embeddings`); the default endpoints are
   `http://localhost:1234` and `http://localhost:8080`.
-- **In-process, no server**: install the optional package and switch provider —
-  `npm i @huggingface/transformers`, then `embedding_provider = "transformers"`
-  with `embedding_model` set to a Hugging Face repo id. It's an
-  `optionalDependency`, so the core install stays dependency-free.
+- **In-process, no server**: install the optional package next to `vt` and
+  switch provider. Global `vt`: `npm i -g @huggingface/transformers@^3`; project
+  `vt`: `npm i @huggingface/transformers@^3`; `npx`:
+  `npx -p vault-tasks -p @huggingface/transformers@^3 vt …`. Then set
+  `embedding_provider = "transformers"` with `embedding_model` set to a Hugging
+  Face repo id. It's an optional peer dependency, so `npm i vault-tasks`
+  installs nothing else. (The pip wheel can't load it; use a server provider.)
 - **Cloud (opt-in)**: `embedding_provider = "openai"` (or `voyage`/`gemini`).
   The API **key** is read from an environment variable you name via
   `embedding_api_key_env` — it is never stored in config or on disk.

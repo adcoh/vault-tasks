@@ -10,7 +10,7 @@ import type { EmbeddingProvider, SearchConfig } from "../config.js";
  *  - `ollama`  — native `POST {endpoint}/api/embed` → `{ embeddings: number[][] }`
  *  - OpenAI shape — `POST {endpoint}/v1/embeddings` → `{ data: [{ embedding, index }] }`
  *    (lmstudio, llamacpp, openai-compatible, and the cloud providers)
- *  - `transformers` — runs weights IN-PROCESS via the optional dependency
+ *  - `transformers` — runs weights IN-PROCESS via the optional peer dependency
  *    `@huggingface/transformers`, loaded with a dynamic `import()` only when the
  *    provider is selected. It is never imported on any other path, so the core
  *    install stays zero *required* dependencies.
@@ -342,9 +342,10 @@ function makeTransformersEmbedder(
         mod = (await import(moduleName)) as typeof mod;
       } catch (err) {
         throw new Error(
-          `Provider 'transformers' needs the optional package — run ` +
-            `\`npm i @huggingface/transformers\`, or switch [search] embedding_provider ` +
-            `to 'ollama'. (${(err as Error).message})`
+          `Provider 'transformers' needs the optional package — install it where ` +
+            `vt is installed: \`npm i -g @huggingface/transformers@^3\` for a global ` +
+            `vt, \`npm i @huggingface/transformers@^3\` in the project otherwise; or ` +
+            `switch [search] embedding_provider to 'ollama'. (${(err as Error).message})`
         );
       }
       const pipe = (await mod.pipeline("feature-extraction", model)) as (

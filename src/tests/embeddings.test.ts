@@ -216,3 +216,22 @@ describe("createEmbedder", () => {
     assert.equal(emb.model, "some/model");
   });
 });
+
+describe("@huggingface/transformers packaging", () => {
+  // npm installs optionalDependencies by default, which pulled sharp, tar and
+  // onnxruntime-node into every consumer. An optional peer is installed only
+  // when a project adds it.
+  it("is an optional peer dependency, not an optional or runtime dependency", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { dirname, join } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    // import.meta.dirname needs Node 20.11; engines allows 20.0.
+    const here = dirname(fileURLToPath(import.meta.url));
+    const pkg = JSON.parse(readFileSync(join(here, "..", "..", "package.json"), "utf-8"));
+    const name = "@huggingface/transformers";
+    assert.equal(pkg.optionalDependencies?.[name], undefined);
+    assert.equal(pkg.dependencies?.[name], undefined);
+    assert.equal(typeof pkg.peerDependencies?.[name], "string");
+    assert.equal(pkg.peerDependenciesMeta?.[name]?.optional, true);
+  });
+});

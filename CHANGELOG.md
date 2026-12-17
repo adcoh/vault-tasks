@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented here.
 
+## Unreleased
+
+### Fixed
+
+- **`npm i vault-tasks` no longer installs `@huggingface/transformers`.** It
+  was an `optionalDependency`, which npm installs by default, so every
+  consumer pulled in `sharp`, `tar` and `onnxruntime-node`, and with them
+  known vulnerabilities that dependency scanners flag. It is now an optional
+  peer dependency, installed only when a project adds it
+  (`npm i -g @huggingface/transformers@^3` next to a global `vt`, or without
+  `-g` in a project). `embedding_provider = "transformers"`
+  works as before once it is installed; without it, `vt search --mode
+  semantic` says what to install.
+
 ## 0.7.0
 
 ### Added
