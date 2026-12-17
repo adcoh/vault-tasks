@@ -16,9 +16,12 @@ export function cmdClaim(config: Config, args: { identifier: string; as?: string
   const before = store.find(args.identifier);
   const task = store.claim(args.identifier, name);
   const who = sanitizeForDisplay(task.assignee);
+  const file = `${sanitizeForDisplay(task.slug)}.md`;
   if (before.assignee === task.assignee) {
-    console.log(`${task.slug}.md: already claimed by ${who}`);
+    console.log(`${file}: already claimed by ${who}`);
   } else {
-    console.log(`${task.slug}.md: claimed by ${who} (${before.status} → ${task.status})`);
+    console.log(
+      `${file}: claimed by ${who} (${sanitizeForDisplay(before.status)} → ${task.status})`
+    );
   }
 }

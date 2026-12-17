@@ -503,6 +503,31 @@ describe("TaskStore — parent, blocked_by, assignee", () => {
     assert.deepStrictEqual(store.find("1").blockedBy, []);
   });
 
+  it("remove-blocked-by drops every stored form of the same id", () => {
+    mkdirSync(join(dir, "backlog"), { recursive: true });
+    store.create({ title: "Blocker" });
+    writeFileSync(
+      join(dir, "backlog", "0002-x.md"),
+      "---\ntitle: X\nstatus: open\nblocked_by: [0001, '1', 0003]\n---\n"
+    );
+    store.update("2", { removeBlockedBy: ["1"] });
+    assert.deepStrictEqual(store.find("2").blockedBy, ["0003"]);
+  });
+
+  it("orders sequential ids before ULIDs (strategy switched mid-vault)", () => {
+    mkdirSync(join(dir, "backlog"), { recursive: true });
+    writeFileSync(join(dir, "backlog", "0001-map.md"), "---\ntitle: Map\n---\n");
+    writeFileSync(
+      join(dir, "backlog", "01HZZZZZZZZZZZZZZZZZZZZZZZ-new.md"),
+      "---\ntitle: N\nparent: 0001\n---\n"
+    );
+    writeFileSync(join(dir, "backlog", "0002-old.md"), "---\ntitle: O\nparent: 0001\n---\n");
+    assert.deepStrictEqual(
+      store.children("1").map((t) => t.id),
+      ["0002", "01HZZZZZZZZZZZZZZZZZZZZZZZ"]
+    );
+  });
+
   it("claim sets assignee and in-progress, and refuses a second claimant", () => {
     store.create({ title: "Work" });
     const t = store.claim("1", "ada");

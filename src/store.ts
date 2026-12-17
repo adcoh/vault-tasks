@@ -52,13 +52,17 @@ export function taskIdKey(id: string): string {
   return /^\d+$/.test(id) ? id.replace(/^0+(?=\d)/, "") : id.toUpperCase();
 }
 
-/** Creation order: numeric ids by value (past the pad width), others lexically. */
+/**
+ * Creation order: numeric ids by value (past the pad width), ULIDs lexically,
+ * numeric before ULID (a vault that switches strategy moves sequential → ulid).
+ */
 export function compareTaskIds(a: string, b: string): number {
   const ka = taskIdKey(a);
   const kb = taskIdKey(b);
-  if (/^\d+$/.test(ka) && /^\d+$/.test(kb) && ka.length !== kb.length) {
-    return ka.length - kb.length;
-  }
+  const na = /^\d+$/.test(ka);
+  const nb = /^\d+$/.test(kb);
+  if (na !== nb) return na ? -1 : 1;
+  if (na && ka.length !== kb.length) return ka.length - kb.length;
   return ka < kb ? -1 : ka > kb ? 1 : 0;
 }
 
@@ -477,17 +481,15 @@ export class TaskStore {
 
     for (const ref of fields.removeBlockedBy ?? []) {
       // Match the stored id first, so an id that names no task can still be removed.
-      let i = task.blockedBy.findIndex((b) => taskIdKey(b) === taskIdKey(ref));
-      if (i === -1) {
-        const id = this.resolveId(ref);
-        i = task.blockedBy.findIndex((b) => taskIdKey(b) === taskIdKey(id));
-      }
-      if (i === -1) {
+      let key = taskIdKey(ref);
+      if (!task.blockedBy.some((b) => taskIdKey(b) === key)) key = taskIdKey(this.resolveId(ref));
+      const kept = task.blockedBy.filter((b) => taskIdKey(b) !== key);
+      if (kept.length === task.blockedBy.length) {
         throw new Error(
           `Check the id with vt show ${task.id}; task '${task.id}' is not blocked by '${ref}'.`
         );
       }
-      task.blockedBy.splice(i, 1);
+      task.blockedBy = kept; // drops duplicates like [0042, 42] together
     }
 
     if (fields.assignee !== undefined) {

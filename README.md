@@ -106,6 +106,8 @@ Extra frontmatter fields (e.g. `due`) are preserved through all operations.
 
 ## Sub-tasks and blocking
 
+With `[id] strategy = "sequential"` (with the default ULIDs, pass the id `vt new` prints):
+
 ```bash
 vt new "Ship billing" --tags map                   # 0001, the map
 vt new "Schema" --parent 1                         # 0002
@@ -203,7 +205,9 @@ store.claim(child.id, "agent-a");
 
 // Update
 store.update(task.id, { status: "done", priority: "low", tags: ["api", "shipped"] });
-store.update(child.id, { addBlockedBy: ["0007"], removeBlockedBy: ["0007"] });
+const blocker = store.create({ title: "Prereq" });
+store.update(child.id, { addBlockedBy: [blocker.id] });
+store.update(child.id, { removeBlockedBy: [blocker.id] });
 store.archiveCompleted();
 ```
 
