@@ -2,6 +2,30 @@
 
 All notable changes to this project will be documented here.
 
+## Unreleased
+
+### Security
+
+- **API keys go only to trusted hosts.** A committed `.vault-tasks.toml`
+  controls both `embedding_endpoint` and `embedding_api_key_env`, so a cloned
+  repo could make `vt search --mode semantic` send any environment variable
+  (e.g. `GITHUB_TOKEN`) to its own server. vt now sends a key only to the
+  provider's default host or to loopback; any other host must be listed in
+  `VT_EMBEDDING_TRUSTED_HOSTS`, which only your environment can set.
+- **`[__proto__]` in `.vault-tasks.toml` no longer reaches
+  `Object.prototype`.** It could switch on flags for every command (e.g.
+  `commit = true` made each `vt new` run `git commit`). Section and key names
+  `__proto__`, `constructor` and `prototype` are ignored.
+
+### Fixed
+
+- A counter file whose `nextId` isn't a positive integer created
+  `0NaN-<slug>.md`, which no command could see. It is now ignored and the next
+  id comes from the files on disk.
+- `strategy = "timestamp"`: two tasks created in the same second got the same
+  id. `vt new` now waits for the next second when the id is taken.
+- `--` ends the flags, so `vt new -- "-5 degrees fix"` works.
+
 ## 0.7.1
 
 ### Fixed

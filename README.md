@@ -299,7 +299,12 @@ embedding_model = "nomic-embed-text"   # also: mxbai-embed-large (1024d), all-mi
   installs nothing else. (The pip wheel can't load it; use a server provider.)
 - **Cloud (opt-in)**: `embedding_provider = "openai"` (or `voyage`/`gemini`).
   The API **key** is read from an environment variable you name via
-  `embedding_api_key_env` — it is never stored in config or on disk.
+  `embedding_api_key_env` — it is never stored in config or on disk. vt
+  sends the key only to the provider's own host or to `localhost`; for any
+  other `embedding_endpoint`, list its host in the `VT_EMBEDDING_TRUSTED_HOSTS`
+  environment variable (comma-separated). A committed `.vault-tasks.toml` can
+  name both the endpoint and the env var, so this keeps a cloned repo from
+  sending your secrets elsewhere.
 
 ## License
 

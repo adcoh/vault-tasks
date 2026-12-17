@@ -144,6 +144,11 @@ export interface UpdateFields {
   assignee?: string;
 }
 
+/** Block until the wall clock reaches the next whole second. */
+function sleepUntilNextSecond(): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1005 - (Date.now() % 1000));
+}
+
 export class TaskStore {
   constructor(public readonly config: Config) {}
 
@@ -190,6 +195,12 @@ export class TaskStore {
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       const id = getNextId(this.config);
       const idStr = formatId(id, this.config);
+      // A timestamp id repeats within one second; a different title means a
+      // different filename, so the `wx` create below can't catch the clash.
+      if (this.idInUse(idStr)) {
+        sleepUntilNextSecond();
+        continue;
+      }
       const slug = slugify(title, this.config.slugMaxLength);
       const filename = `${idStr}-${slug}.md`;
       const filePath = join(this.config.backlogDir, filename);
@@ -226,6 +237,14 @@ export class TaskStore {
     }
 
     throw new Error("Failed to allocate unique task ID after retries");
+  }
+
+  /** True if a task file in the backlog or archive already uses this id. */
+  private idInUse(idStr: string): boolean {
+    const prefix = `${idStr}-`.toUpperCase();
+    return [this.config.backlogDir, this.config.archiveDir].some((dir) =>
+      this.listMdFiles(dir).some((f) => basename(f).toUpperCase().startsWith(prefix))
+    );
   }
 
   loadAll(includeArchived = false): Task[] {

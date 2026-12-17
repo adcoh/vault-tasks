@@ -1206,3 +1206,20 @@ describe("CLI sub-tasks, blockers, claim, frontier", () => {
     assert.ok(issues.includes("open child of closed parent 0001 (done)"), issues.join("\n"));
   });
 });
+
+describe("CLI end-of-flags", () => {
+  it("`--` makes everything after it positional", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vt-cli-dashdash-"));
+    run(["init"], dir);
+    writeSequentialConfig(dir);
+    const r = run(["new", "--no-dedupe", "--", "-5 degrees fix"], dir);
+    assert.equal(r.exitCode, 0, r.stderr);
+    const { meta } = parseFrontmatter(
+      readFileSync(
+        join(dir, "backlog", readdirSync(join(dir, "backlog")).find((f) => f.endsWith(".md"))!),
+        "utf-8"
+      )
+    );
+    assert.equal(meta.title, "-5 degrees fix");
+  });
+});

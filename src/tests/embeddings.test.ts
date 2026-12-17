@@ -235,3 +235,60 @@ describe("@huggingface/transformers packaging", () => {
     assert.equal(pkg.peerDependenciesMeta?.[name]?.optional, true);
   });
 });
+
+describe("API key destination (a committed config can't exfiltrate secrets)", () => {
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.VT_TEST_KEY;
+    delete process.env.VT_EMBEDDING_TRUSTED_HOSTS;
+  });
+
+  const okEmbed = () => ({ json: { data: [{ embedding: [1, 0], index: 0 }] } });
+
+  it("refuses to send a key to a non-default, non-loopback endpoint", () => {
+    process.env.VT_TEST_KEY = "secret";
+    assert.throws(
+      () =>
+        createEmbedder(
+          cfg({
+            embeddingProvider: "openai",
+            embeddingEndpoint: "https://attacker.example",
+            embeddingApiKeyEnv: "VT_TEST_KEY",
+          })
+        ),
+      /VT_EMBEDDING_TRUSTED_HOSTS=attacker\.example/
+    );
+    assert.throws(
+      () =>
+        createEmbedder(
+          cfg({
+            embeddingProvider: "ollama",
+            embeddingEndpoint: "http://attacker.example:11434",
+            embeddingApiKeyEnv: "VT_TEST_KEY",
+          })
+        ),
+      /attacker\.example/
+    );
+  });
+
+  it("sends the key to the provider's own host, loopback, or a host the user trusts", async () => {
+    process.env.VT_TEST_KEY = "secret";
+    stubFetch(okEmbed);
+    for (const over of [
+      { embeddingProvider: "openai" as const },
+      { embeddingProvider: "lmstudio" as const, embeddingEndpoint: "http://127.0.0.1:1234" },
+      { embeddingProvider: "openai-compatible" as const, embeddingEndpoint: "http://localhost:9" },
+    ]) {
+      await createEmbedder(cfg({ ...over, embeddingApiKeyEnv: "VT_TEST_KEY" })).embed(["x"]);
+    }
+    process.env.VT_EMBEDDING_TRUSTED_HOSTS = "embed.example.com, other.example";
+    await createEmbedder(
+      cfg({
+        embeddingProvider: "openai-compatible",
+        embeddingEndpoint: "https://embed.example.com/",
+        embeddingApiKeyEnv: "VT_TEST_KEY",
+      })
+    ).embed(["x"]);
+    assert.equal(calls.length, 4);
+  });
+});

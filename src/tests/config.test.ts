@@ -6,6 +6,17 @@ import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 
 describe("parseToml", () => {
+  it("ignores __proto__, constructor and prototype as section or key names", () => {
+    const r = parseToml(
+      "[__proto__]\ncommit = true\n[x.__proto__]\nupdate = true\n[y]\n__proto__ = 1\nconstructor = 2\nok = 3\n"
+    );
+    assert.equal(({} as Record<string, unknown>).commit, undefined);
+    assert.equal(({} as Record<string, unknown>).update, undefined);
+    // A section path containing a reserved name is skipped whole.
+    assert.deepStrictEqual(Object.keys(r), ["y"]);
+    assert.deepStrictEqual(r.y, { ok: 3 });
+  });
+
   it("parses basic key-value", () => {
     const result = parseToml('name = "test"');
     assert.equal(result["name"], "test");

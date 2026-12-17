@@ -150,6 +150,8 @@ export function createEmbedder(search: SearchConfig): Embedder {
     }
   }
 
+  if (apiKey) assertKeyHostTrusted(endpoint, spec.defaultEndpoint, search.embeddingApiKeyEnv);
+
   const url = endpoint + spec.embedPath;
   const embedBatch =
     spec.shape === "ollama"
@@ -161,6 +163,42 @@ export function createEmbedder(search: SearchConfig): Embedder {
     model,
     embed: (texts) => embedInBatches(texts, embedBatch),
   };
+}
+
+/**
+ * `.vault-tasks.toml` is usually committed, so a cloned repo controls both
+ * `embedding_endpoint` and `embedding_api_key_env`. Send a key only to the
+ * provider's own host, to loopback, or to a host the user lists in
+ * `VT_EMBEDDING_TRUSTED_HOSTS` (an env var, so a repo can't set it).
+ */
+function assertKeyHostTrusted(endpoint: string, defaultEndpoint: string, envName: string): void {
+  const hostOf = (u: string): string => {
+    try {
+      return new URL(u).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    } catch {
+      return "";
+    }
+  };
+  const host = hostOf(endpoint);
+  const trusted = (process.env.VT_EMBEDDING_TRUSTED_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  if (
+    host !== "" &&
+    (host === hostOf(defaultEndpoint) ||
+      host === "localhost" ||
+      host === "::1" ||
+      /^127\.\d+\.\d+\.\d+$/.test(host) ||
+      trusted.includes(host))
+  ) {
+    return;
+  }
+  throw new Error(
+    `Export VT_EMBEDDING_TRUSTED_HOSTS=${host || "<host>"} to allow it; vt won't send ` +
+      `$${envName} to ${host || JSON.stringify(endpoint)}, a host set by .vault-tasks.toml ` +
+      `rather than the provider's own.`
+  );
 }
 
 async function embedInBatches(
