@@ -1,6 +1,6 @@
 {
   "name": "vault-tasks",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Markdown-file task manager for solo devs building with Claude Code",
   "type": "module",
   "bin": {
