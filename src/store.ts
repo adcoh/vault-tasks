@@ -642,11 +642,17 @@ export class TaskStore {
     if (toArchive.length === 0) return [];
     this.ensureArchiveDir();
 
-    for (const task of toArchive) {
-      this.archiveTask(task);
+    const archived: Task[] = [];
+    for (const { id } of toArchive) {
+      // Re-check under the lock: an edit may have reopened it since loadAll.
+      this.withLock(id, () => {
+        const task = this.find(id);
+        if (!this.config.archiveStatuses.includes(task.status)) return;
+        this.archiveTask(task);
+        archived.push(task);
+      });
     }
-
-    return toArchive;
+    return archived;
   }
 
   allTags(): Map<string, number> {

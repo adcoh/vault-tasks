@@ -552,6 +552,20 @@ describe("TaskStore — parent, blocked_by, assignee", () => {
     );
   });
 
+  it("archiveCompleted takes the task lock before moving a task", () => {
+    const s = new TaskStore({ ...makeConfig(dir), autoArchive: false });
+    const t = s.create({ title: "Finished" });
+    s.setStatus("1", "done");
+    writeFileSync(`${t.filePath}.lock`, "");
+    assert.throws(() => s.archiveCompleted(), /another process is writing/);
+    assert.equal(existsSync(t.filePath), true);
+    rmSync(`${t.filePath}.lock`);
+    assert.deepStrictEqual(
+      s.archiveCompleted().map((x) => x.id),
+      ["0001"]
+    );
+  });
+
   it("claim rejects an empty name", () => {
     store.create({ title: "Work" });
     assert.throws(() => store.claim("1", "  "), /name/);
