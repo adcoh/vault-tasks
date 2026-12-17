@@ -215,6 +215,12 @@ function parseArgs(argv: string[]): {
   while (i < argv.length) {
     const arg = argv[i];
 
+    // POSIX end-of-flags: everything after `--` is positional (titles like "-5 C").
+    if (arg === "--") {
+      positional.push(...argv.slice(i + 1));
+      break;
+    }
+
     if (arg.startsWith("--") && arg.includes("=")) {
       const eqIdx = arg.indexOf("=");
       const key = arg.slice(2, eqIdx);
@@ -287,7 +293,8 @@ function parseArgs(argv: string[]): {
 async function main(): Promise<void> {
   const rawArgs = process.argv.slice(2);
 
-  if (rawArgs.length === 0 || rawArgs.includes("--help") || rawArgs.includes("-h")) {
+  const flagArgs = rawArgs.includes("--") ? rawArgs.slice(0, rawArgs.indexOf("--")) : rawArgs;
+  if (rawArgs.length === 0 || flagArgs.includes("--help") || flagArgs.includes("-h")) {
     console.log(USAGE);
     return;
   }

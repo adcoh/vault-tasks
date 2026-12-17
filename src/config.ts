@@ -204,6 +204,10 @@ export function findConfigFile(startDir: string = process.cwd()): string | null 
  * - Multi-line arrays are not supported; arrays must be on a single line.
  * This is acceptable for a config file with a known, simple schema.
  */
+function isReservedKey(name: string): boolean {
+  return name === "__proto__" || name === "constructor" || name === "prototype";
+}
+
 export function parseToml(text: string): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   let currentSection: Record<string, unknown> = result;
@@ -219,7 +223,12 @@ export function parseToml(text: string): Record<string, unknown> {
     if (sectionMatch) {
       const parts = sectionMatch[1].split(".");
 
-      // Navigate/create nested objects
+      // A reserved name would reach Object.prototype and set flags on every
+      // object in the process; route the section's keys nowhere.
+      if (parts.some(isReservedKey)) {
+        currentSection = {};
+        continue;
+      }
       let target = result;
       for (const part of parts) {
         if (!(part in target) || typeof target[part] !== "object" || Array.isArray(target[part])) {
@@ -286,7 +295,7 @@ export function parseToml(text: string): Record<string, unknown> {
       // String (strip quotes)
       else value = (value as string).replace(/^["']|["']$/g, "");
 
-      currentSection[key] = value;
+      if (!isReservedKey(key)) currentSection[key] = value;
     }
   }
 

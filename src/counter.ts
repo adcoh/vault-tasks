@@ -79,7 +79,10 @@ function getNextSequentialId(config: Config): string {
   let storedNext = 0;
   try {
     const data = JSON.parse(readFileSync(counterPath, "utf-8"));
-    storedNext = data.nextId ?? 0;
+    // A hand-edited or merged counter can hold anything; NaN would become a
+    // `0NaN-…` filename that no lookup matches.
+    const n = data?.nextId;
+    if (Number.isSafeInteger(n) && n > 0) storedNext = n;
   } catch {
     // File doesn't exist or is corrupt — fall back to file scan
   }

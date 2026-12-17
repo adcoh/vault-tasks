@@ -148,3 +148,21 @@ describe("formatId", () => {
     assert.equal(formatId(id, config), id);
   });
 });
+
+describe("getNextId with a corrupt counter file", () => {
+  it("ignores a non-integer nextId and falls back to the file scan", () => {
+    for (const bad of [
+      '{"nextId":"x"}',
+      '{"nextId":1.5}',
+      '{"nextId":-3}',
+      '{"nextId":1e300}',
+      "[]",
+    ]) {
+      const dir = mkdtempSync(join(tmpdir(), "vt-counter-bad-"));
+      mkdirSync(join(dir, "backlog"), { recursive: true });
+      writeFileSync(join(dir, "backlog", "0007-x.md"), "---\ntitle: x\n---\n");
+      writeFileSync(join(dir, ".vault-tasks-counter.json"), bad);
+      assert.equal(getNextId(makeConfig(dir)), "8", bad);
+    }
+  });
+});

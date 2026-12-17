@@ -648,3 +648,15 @@ describe("TaskStore — parent, blocked_by, assignee", () => {
     );
   });
 });
+
+describe("TaskStore.create — timestamp id uniqueness", () => {
+  it("two tasks created in the same second get different ids", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vt-ts-"));
+    const store = new TaskStore({ ...makeConfig(dir), idStrategy: "timestamp" });
+    const a = store.create({ title: "Alpha" });
+    const b = store.create({ title: "Beta" });
+    assert.notEqual(a.id, b.id);
+    assert.equal(store.find(a.id).title, "Alpha");
+    assert.equal(store.find(b.id).title, "Beta");
+  });
+});
