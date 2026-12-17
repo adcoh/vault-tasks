@@ -1,6 +1,6 @@
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Config } from "../config.js";
@@ -535,6 +535,20 @@ describe("TaskStore — parent, blocked_by, assignee", () => {
     assert.equal(t.status, "in-progress");
     assert.throws(() => store.claim("1", "bob"), /already claimed by ada/);
     assert.equal(store.find("1").assignee, "ada");
+  });
+
+  it("claim refuses while another claim holds the lock, and cleans up its own", () => {
+    const t = store.create({ title: "Work" });
+    writeFileSync(`${t.filePath}.lock`, "");
+    assert.throws(() => store.claim("1", "bob"), /another process is claiming/);
+    assert.equal(store.find("1").assignee, "");
+    rmSync(`${t.filePath}.lock`);
+    store.claim("1", "bob");
+    assert.equal(existsSync(`${t.filePath}.lock`), false);
+    assert.deepStrictEqual(
+      store.loadAll().map((x) => x.id),
+      ["0001"]
+    );
   });
 
   it("claim rejects an empty name", () => {

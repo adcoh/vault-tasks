@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -427,19 +428,38 @@ export class TaskStore {
   claim(identifier: string, name: string): Task {
     const who = name.trim();
     if (!who) throw new Error("Pass a claimant name with --as <name>; got an empty one.");
-    const task = this.find(identifier);
-    if (task.assignee === who) return task;
-    if (task.assignee !== "") {
-      throw new Error(
-        `Task '${task.id}' is already claimed by ${task.assignee}; pick another (vt list --frontier <parent>).`
-      );
+    // Exclusive lock file so two agents claiming at once can't both pass the
+    // "unclaimed" check and overwrite each other. `.md.lock` is never listed as a task.
+    const lock = `${this.find(identifier).filePath}.lock`;
+    let fd: number;
+    try {
+      fd = openSync(lock, "wx");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+        throw new Error(
+          `Retry the claim; another process is claiming this task (delete ${basename(lock)} if none is).`
+        );
+      }
+      throw err;
     }
-    if (this.isClosed(task)) {
-      throw new Error(
-        `Task '${task.id}' is ${task.status}; reopen it with vt edit ${task.id} --status open before claiming.`
-      );
+    try {
+      const task = this.find(identifier); // re-read under the lock
+      if (task.assignee === who) return task;
+      if (task.assignee !== "") {
+        throw new Error(
+          `Task '${task.id}' is already claimed by ${task.assignee}; pick another (vt list --frontier <parent>).`
+        );
+      }
+      if (this.isClosed(task)) {
+        throw new Error(
+          `Task '${task.id}' is ${task.status}; reopen it with vt edit ${task.id} --status open before claiming.`
+        );
+      }
+      return this.update(task.id, { status: "in-progress", assignee: who });
+    } finally {
+      closeSync(fd);
+      rmSync(lock, { force: true });
     }
-    return this.update(task.id, { status: "in-progress", assignee: who });
   }
 
   setStatus(identifier: string, newStatus: string): Task {
