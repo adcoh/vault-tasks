@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { TaskBackend } from "./backend.js";
 import type { Config, HttpBackendConfig } from "./config.js";
 import type { UpdateFields } from "./store.js";
@@ -9,6 +9,32 @@ import type { CreateTaskOpts, Task } from "./task.js";
 export interface WireTask extends Omit<Task, "filePath"> {
   path: string;
   archived: boolean;
+}
+
+const isLoopback = (hostname: string): boolean => {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host);
+};
+
+/**
+ * Parse a vt serve url: https, or plain http to loopback only, since the bearer
+ * token rides every request. Throws an actionable error otherwise.
+ */
+export function parseServerUrl(raw: unknown): URL {
+  let url: URL;
+  try {
+    url = new URL(String(raw ?? ""));
+  } catch {
+    throw new Error(
+      `Set [backend] url to the vt serve address (https://host:port); got ${JSON.stringify(raw)}.`
+    );
+  }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url.hostname))) {
+    throw new Error(
+      `Use an https:// [backend] url (plain http is allowed only for localhost); got ${url.origin}.`
+    );
+  }
+  return url;
 }
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -28,17 +54,16 @@ export class HttpTaskBackend implements TaskBackend {
     private readonly config: Config,
     backend: HttpBackendConfig
   ) {
+    // Checked here too, not only in loadConfig: library callers build this directly.
+    const url = parseServerUrl(backend.url);
     // .vault-tasks.toml is usually committed, so a cloned repo picks the url:
     // the token goes only to loopback or a host the user's own env trusts.
-    const host = new URL(backend.url).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
     const trusted = (process.env["VT_SERVER_TRUSTED_HOSTS"] ?? "")
       .split(",")
       .map((h) => h.trim().toLowerCase())
       .filter(Boolean);
-    if (
-      !(host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host)) &&
-      !trusted.includes(host)
-    ) {
+    if (!isLoopback(host) && !trusted.includes(host)) {
       throw new Error(
         `Export VT_SERVER_TRUSTED_HOSTS=${host} to allow it; vt won't send $VT_SERVER_TOKEN to ` +
           `${host}, a host set by .vault-tasks.toml.`
@@ -50,7 +75,7 @@ export class HttpTaskBackend implements TaskBackend {
         'Set VT_SERVER_TOKEN to the vt serve token; [backend] type = "http" needs it.'
       );
     }
-    this.endpoint = `${backend.url}/v1/rpc`;
+    this.endpoint = `${url.href.replace(/\/+$/, "")}/v1/rpc`;
     this.token = token;
   }
 
@@ -96,8 +121,11 @@ export class HttpTaskBackend implements TaskBackend {
       blockedBy: strList(w["blockedBy"]),
       assignee: str(w["assignee"]),
       body: str(w["body"]),
-      // Displayed as if the file sat in this vault, which is where vt export puts it.
-      filePath: join(this.config.vaultRoot, ...str(w["path"]).split("/")),
+      // Where vt export puts it: this vault's own dirs, whatever the server's are.
+      filePath: join(
+        w["archived"] === true ? this.config.archiveDir : this.config.backlogDir,
+        basename(str(w["path"]))
+      ),
       slug: str(w["slug"]),
       extraMeta: extra && typeof extra === "object" && !Array.isArray(extra) ? { ...extra } : {},
     };

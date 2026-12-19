@@ -1,3 +1,4 @@
+import { parseServerUrl } from "./http-backend.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isInsideRoot } from "./paths.js";
@@ -493,33 +494,13 @@ export function loadConfig(startDir?: string): Config {
   };
 }
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
 function parseBackendConfig(backend: Record<string, unknown>): BackendConfig {
   const type = backend["type"] ?? "fs";
   if (type === "fs") return { type: "fs" };
   if (type !== "http") {
     throw new Error(`Set [backend] type to "fs" or "http"; got ${JSON.stringify(type)}.`);
   }
-  const rawUrl = backend["url"];
-  let url: URL;
-  try {
-    url = new URL(String(rawUrl ?? ""));
-  } catch {
-    throw new Error(
-      `Set [backend] url to the vt serve address (https://host:port); got ${JSON.stringify(rawUrl)}.`
-    );
-  }
-  // The bearer token rides every request: plain http only where nothing else can read it.
-  if (
-    url.protocol !== "https:" &&
-    !(url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))
-  ) {
-    throw new Error(
-      `Use an https:// [backend] url (plain http is allowed only for localhost); got ${url.origin}.`
-    );
-  }
-  return { type: "http", url: url.href.replace(/\/+$/, "") };
+  return { type: "http", url: parseServerUrl(backend["url"]).href.replace(/\/+$/, "") };
 }
 
 function mergeSearchConfig(search: Record<string, unknown>): SearchConfig {

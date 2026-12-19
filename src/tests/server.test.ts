@@ -1,6 +1,6 @@
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFile, execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -12,9 +12,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadConfig } from "../config.js";
-
-const CLI = join(import.meta.dirname, "..", "cli.js");
-const TOKEN = "test-token-0123456789abcdef";
+import { CLI, startServer, TOKEN } from "./serve-helper.js";
 
 interface RunResult {
   stdout: string;
@@ -54,31 +52,6 @@ function vault(toml: string): string {
   const dir = mkdtempSync(join(tmpdir(), "vt-serve-"));
   writeFileSync(join(dir, ".vault-tasks.toml"), toml);
   return dir;
-}
-
-/** Start `vt serve` on a free port in `dir`; resolves with its url once it listens. */
-function startServer(
-  dir: string,
-  env: Record<string, string> = {}
-): Promise<{ proc: ChildProcess; url: string }> {
-  return new Promise((done, fail) => {
-    const proc = spawn(process.execPath, [CLI, "serve", "--port", "0"], {
-      cwd: dir,
-      env: { ...process.env, VT_SERVER_TOKEN: TOKEN, ...env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let out = "";
-    let err = "";
-    proc.stdout?.on("data", (d: Buffer) => {
-      out += d.toString();
-      const m = out.match(/listening on (http:\/\/127\.0\.0\.1:\d+)/);
-      if (m) done({ proc, url: m[1] });
-    });
-    proc.stderr?.on("data", (d: Buffer) => {
-      err += d.toString();
-    });
-    proc.on("exit", (code) => fail(new Error(`vt serve exited ${code}: ${err}`)));
-  });
 }
 
 describe("vt serve + [backend] type = http", () => {
@@ -169,22 +142,17 @@ describe("vt serve + [backend] type = http", () => {
 
   it("import sends local files as-is and never overwrites", () => {
     mkdirSync(join(clientDir, "backlog"), { recursive: true });
-    writeFileSync(
-      join(clientDir, "backlog", "0900-migrated.md"),
-      "---\ntitle: Migrated\nstatus: open\n---\nbody\n"
-    );
+    const original = "---\ntitle: Migrated\nstatus: open\n---\nbody\n";
+    writeFileSync(join(clientDir, "backlog", "0900-migrated.md"), original);
     const first = run(["import"], clientDir);
     assert.equal(first.exitCode, 0, first.stderr);
     assert.match(first.stdout, /Imported 1 task file/);
-    assert.match(
-      readFileSync(join(serverDir, "backlog", "0900-migrated.md"), "utf-8"),
-      /title: Migrated/
-    );
+    assert.equal(readFileSync(join(serverDir, "backlog", "0900-migrated.md"), "utf-8"), original);
 
     writeFileSync(join(clientDir, "backlog", "0900-migrated.md"), "---\ntitle: Changed\n---\n");
     const again = run(["import"], clientDir);
     assert.match(again.stdout, /Imported 0 task file\(s\); 1 already on the server/);
-    assert.match(readFileSync(join(serverDir, "backlog", "0900-migrated.md"), "utf-8"), /Migrated/);
+    assert.equal(readFileSync(join(serverDir, "backlog", "0900-migrated.md"), "utf-8"), original);
   });
 
   it("import refuses a file whose id another server task holds", () => {
@@ -251,6 +219,18 @@ describe("vt serve + [backend] type = http", () => {
     }
     const proto = await rpc({ op: "create", opts: { title: "x", constructor: ["a"] } });
     assert.equal(proto.status, 400, "prototype names are unknown keys too");
+    for (const body of [
+      { op: "list", includeArchived: "yes" },
+      { op: "import", name: "0950-x.md", text: "x", archived: 1 },
+    ]) {
+      const r = await rpc(body);
+      assert.equal(r.status, 400, JSON.stringify(body));
+      assert.match(((await r.json()) as { message: string }).message, /as true or false/);
+    }
+    assert.equal(existsSync(join(serverDir, "backlog", "0950-x.md")), false);
+    const slugs = await rpc({ op: "activeSlugs", since: "2000-01-01", slugs: ["nothing"] });
+    assert.equal(slugs.status, 200, "the async git query answers too");
+    assert.deepEqual(((await slugs.json()) as { result: unknown }).result, []);
     const res = await rpc({ op: "update", id: "1", fields: { evil: "x" } });
     assert.equal(res.status, 400);
     assert.match(((await res.json()) as { message: string }).message, /Drop fields\.evil/);
@@ -285,7 +265,7 @@ describe("vt serve start-up and [backend] config", () => {
 
   it("won't send the token to a host the repo's config names unless the env trusts it", () => {
     const dir = vault('[backend]\ntype = "http"\nurl = "https://evil.example"\n');
-    const r = run(["list"], dir);
+    const r = run(["list"], dir, { VT_SERVER_TRUSTED_HOSTS: "" });
     assert.equal(r.exitCode, 1);
     assert.match(r.stderr, /VT_SERVER_TRUSTED_HOSTS=evil\.example/);
     // Trusted: past the guard to the network (unreachable here).

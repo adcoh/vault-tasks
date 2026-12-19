@@ -8,6 +8,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -93,6 +94,35 @@ function taskToMarkdown(task: Task): string {
   return writeFrontmatter(meta, task.body);
 }
 
+/**
+ * Create `path` exclusively (`wx`) with `text`. Throws the fs `EEXIST` if it
+ * exists; a failed write removes the half-written file so a retry can succeed.
+ */
+export function writeNewFile(path: string, text: string): void {
+  const fd = openSync(path, "wx");
+  try {
+    writeFileSync(fd, text, "utf-8");
+  } catch (err) {
+    closeSync(fd);
+    unlinkSync(path);
+    throw err;
+  }
+  closeSync(fd);
+}
+
+/** git args for the activity log since `since`; throws unless `since` is a bare date (it lands in argv). */
+export function gitLogArgs(since: string): string[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) {
+    throw new Error(`Pass since as YYYY-MM-DD; got '${since}'.`);
+  }
+  return ["log", `--since=${since}`, "--all", "--name-only", "--oneline"];
+}
+
+/** Which of `slugs` a lower-cased git log names. */
+export function slugsIn(gitLog: string, slugs: string[]): Set<string> {
+  return new Set(slugs.filter((s) => gitLog.includes(s.toLowerCase())));
+}
+
 /** Block until the wall clock reaches the next whole second. */
 function sleepUntilNextSecond(): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1005 - (Date.now() % 1000));
@@ -166,9 +196,7 @@ export class FileTaskBackend implements TaskBackend {
 
       // Exclusive create — fails if file already exists (ID collision)
       try {
-        const fd = openSync(filePath, "wx");
-        writeFileSync(fd, taskToMarkdown(task), "utf-8");
-        closeSync(fd);
+        writeNewFile(filePath, taskToMarkdown(task));
         return task;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === "EEXIST") {
@@ -313,58 +341,57 @@ export class FileTaskBackend implements TaskBackend {
 
     if (fields.tags !== undefined) task.tags = fields.tags;
 
-    writeFileSync(task.filePath, taskToMarkdown(task), "utf-8");
-
-    if (
+    const archiving =
       this.config.autoArchive &&
       fields.status !== undefined &&
-      this.config.archiveStatuses.includes(fields.status)
-    ) {
-      this.moveToArchive(task);
-    }
+      this.config.archiveStatuses.includes(fields.status);
+    // Refuse before writing, so a failed archive leaves the task as it was.
+    if (archiving) this.assertArchivable(task);
+    writeFileSync(task.filePath, taskToMarkdown(task), "utf-8");
+    if (archiving) this.moveToArchive(task);
     return task;
   }
 
-  private moveToArchive(task: Task): void {
-    mkdirSync(this.config.archiveDir, { recursive: true });
+  private assertArchivable(task: Task): void {
     const name = basename(task.filePath);
-    const dest = join(this.config.archiveDir, name);
-    if (existsSync(dest)) {
+    if (existsSync(join(this.config.archiveDir, name))) {
       throw new Error(
         `Archive destination already exists: ${name}. Resolve the conflict manually.`
       );
     }
+  }
+
+  private moveToArchive(task: Task): void {
+    this.assertArchivable(task);
+    mkdirSync(this.config.archiveDir, { recursive: true });
+    const dest = join(this.config.archiveDir, basename(task.filePath));
     renameSync(task.filePath, dest);
     task.filePath = dest;
   }
 
   /** Slugs named in git history since `since`; none when git is unavailable. */
   activeSlugs(since: string, slugs: string[]): Set<string> {
-    // Interpolated into git's args: only a date may pass.
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(since))
-      throw new Error(`Pass since as YYYY-MM-DD; got '${since}'.`);
+    const args = gitLogArgs(since);
     let gitLog: string;
     try {
       // One git log for every candidate, searched in-process.
-      gitLog = execFileSync(
-        "git",
-        ["log", `--since=${since}`, "--all", "--name-only", "--oneline"],
-        {
-          cwd: this.config.vaultRoot,
-          encoding: "utf-8",
-          timeout: 15000,
-          stdio: ["pipe", "pipe", "pipe"],
-        }
-      ).toLowerCase();
+      gitLog = execFileSync("git", args, {
+        cwd: this.config.vaultRoot,
+        encoding: "utf-8",
+        timeout: 15000,
+        stdio: ["pipe", "pipe", "pipe"],
+      }).toLowerCase();
     } catch {
       return new Set(); // git not available — every candidate counts as stale
     }
-    return new Set(slugs.filter((s) => gitLog.includes(s.toLowerCase())));
+    return slugsIn(gitLog, slugs);
   }
 
   /**
    * Write a task file as-is (for `vt import`): exclusive, so it never replaces
-   * one. Throws an error with code `EEXIST` if the name is taken.
+   * one. Throws code `EEXIST` if the name is taken, `EIDTAKEN` if the id is.
+   * shortcut: the id check and the write aren't one lock, so two direct
+   * importers can race; vt serve runs one request at a time, so it can't.
    */
   importFile(name: string, text: string, archived: boolean): void {
     if (parseTaskIdFromFilename(name) === null || name !== basename(name) || /[\\/\0]/.test(name)) {
@@ -373,9 +400,9 @@ export class FileTaskBackend implements TaskBackend {
     const dir = archived ? this.config.archiveDir : this.config.backlogDir;
     mkdirSync(dir, { recursive: true });
     const other = join(archived ? this.config.backlogDir : this.config.archiveDir, name);
-    if (existsSync(join(dir, name)) || existsSync(other)) {
-      throw Object.assign(new Error(`${name} already exists.`), { code: "EEXIST" });
-    }
+    // Not a raw fs error (no `syscall`), so vt serve can tell it from a disk fault.
+    const duplicate = () => Object.assign(new Error(`${name} already exists.`), { code: "EEXIST" });
+    if (existsSync(join(dir, name)) || existsSync(other)) throw duplicate();
     // Two files with one id make both unreachable: every lookup is then ambiguous.
     const id = parseTaskIdFromFilename(name) ?? "";
     if (this.findById(id)) {
@@ -384,11 +411,11 @@ export class FileTaskBackend implements TaskBackend {
         { code: "EIDTAKEN" }
       );
     }
-    const fd = openSync(join(dir, name), "wx");
     try {
-      writeFileSync(fd, text, "utf-8");
-    } finally {
-      closeSync(fd);
+      writeNewFile(join(dir, name), text);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") throw duplicate();
+      throw err;
     }
   }
 }

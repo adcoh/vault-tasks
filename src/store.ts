@@ -91,10 +91,9 @@ export class TaskStore {
     if (/^\d+$/.test(identifier)) {
       const numId = parseInt(identifier, 10);
       if (!Number.isSafeInteger(numId)) return null;
-      // Accept the identifier as typed (e.g. "0001-*") and also zero-padded
-      // to padWidth (so "1" finds "0001-*" with padWidth=4).
-      const prefixes = [`${identifier}-`, `${String(numId).padStart(this.config.padWidth, "0")}-`];
-      return pick(sorted.filter((t) => prefixes.some((p) => t.slug.startsWith(p))));
+      // By id value, whatever its zero padding ("1" finds 0001 and 000001).
+      const key = taskIdKey(identifier);
+      return pick(sorted.filter((t) => /^\d+$/.test(t.id) && taskIdKey(t.id) === key));
     }
 
     // 2. ULID prefix match (case-insensitive). Requires at least 4 characters

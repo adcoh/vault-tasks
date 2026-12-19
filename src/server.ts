@@ -1,7 +1,8 @@
+import { execFile } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Config } from "./config.js";
-import { FileTaskBackend } from "./file-backend.js";
+import { FileTaskBackend, gitLogArgs, slugsIn } from "./file-backend.js";
 import type { WireTask } from "./http-backend.js";
 import { toRelPosix } from "./paths.js";
 import { TaskStore } from "./store.js";
@@ -37,6 +38,13 @@ function checkShape(
   return o;
 }
 
+/** Absent is false; anything but a JSON boolean is refused, not guessed at. */
+const boolArg = (o: Record<string, unknown>, k: string): boolean => {
+  const v = o[k] ?? false;
+  if (typeof v !== "boolean") throw new BadRequest(`Send ${k} as true or false.`);
+  return v;
+};
+
 const stringArg = (o: Record<string, unknown>, k: string): string => {
   const v = o[k];
   if (typeof v !== "string") throw new BadRequest(`Send ${k} as a string.`);
@@ -63,7 +71,7 @@ export function createVtServer(config: Config, token: string): Server {
   const run = (req: Record<string, unknown>): unknown => {
     switch (req["op"]) {
       case "list":
-        return store.loadAll(req["includeArchived"] === true).map(wire);
+        return store.loadAll(boolArg(req, "includeArchived")).map(wire);
       case "raw": {
         // By exact id, parsing one file: vt export calls this once per task.
         const task = files.findById(stringArg(req, "id"));
@@ -110,10 +118,18 @@ export function createVtServer(config: Config, token: string): Server {
         }
         const since = stringArg(req, "since");
         if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new BadRequest("Send since as YYYY-MM-DD.");
-        return [...files.activeSlugs(since, slugs)];
+        // Async: a long git log must not stall every other client.
+        return new Promise<string[]>((done) => {
+          execFile(
+            "git",
+            gitLogArgs(since),
+            { cwd: config.vaultRoot, timeout: 15000, maxBuffer: 256 * 1024 * 1024 },
+            (err, stdout) => done(err ? [] : [...slugsIn(stdout.toLowerCase(), slugs)])
+          );
+        });
       }
       case "import":
-        files.importFile(stringArg(req, "name"), stringArg(req, "text"), req["archived"] === true);
+        files.importFile(stringArg(req, "name"), stringArg(req, "text"), boolArg(req, "archived"));
         return null;
       default:
         throw new BadRequest(`Unknown op ${JSON.stringify(req["op"])}.`);
@@ -133,7 +149,7 @@ export function createVtServer(config: Config, token: string): Server {
     // Store refusals are plain Errors; a TypeError and the like is a bug, so a 500.
     const refusal =
       err instanceof BadRequest || (err instanceof Error && err.constructor === Error && !fromFs);
-    if (code === "EEXIST") {
+    if (code === "EEXIST" && !fromFs) {
       send(res, 409, { code, message: "A task file with this name already exists on the server." });
     } else if (code === "EIDTAKEN" && err instanceof Error) {
       send(res, 409, { code, message: err.message });
@@ -163,7 +179,7 @@ export function createVtServer(config: Config, token: string): Server {
     if (!authorized(req)) {
       send(res, 401, {
         code: "EAUTH",
-        message: "Set the client's token env var to the server's VT_SERVER_TOKEN.",
+        message: "Set VT_SERVER_TOKEN on the client to the server's token.",
       });
       return;
     }
@@ -187,15 +203,19 @@ export function createVtServer(config: Config, token: string): Server {
         send(res, 400, { code: "EREFUSED", message: "Send the request body as JSON." });
         return;
       }
-      try {
-        if (typeof body !== "object" || body === null || Array.isArray(body)) {
-          throw new BadRequest("Send a JSON object.");
-        }
-        // Sync handler: Node runs it to completion before the next request.
-        send(res, 200, { result: run(body as Record<string, unknown>) });
-      } catch (err) {
-        fail(res, err);
-      }
+      // Every op but activeSlugs is synchronous, so Node runs it to completion
+      // before the next request: that is what makes each write atomic.
+      Promise.resolve()
+        .then(() => {
+          if (typeof body !== "object" || body === null || Array.isArray(body)) {
+            throw new BadRequest("Send a JSON object.");
+          }
+          return run(body as Record<string, unknown>);
+        })
+        .then(
+          (result) => send(res, 200, { result }),
+          (err: unknown) => fail(res, err)
+        );
     });
   });
 }
