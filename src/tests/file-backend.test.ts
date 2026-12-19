@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadConfig } from "../config.js";
@@ -50,6 +51,27 @@ describe("FileTaskBackend", () => {
     writeNewFile(path, "retry works\n");
     assert.equal(readFileSync(path, "utf-8"), "retry works\n");
     assert.throws(() => writeNewFile(path, "again"), { code: "EEXIST" });
+  });
+
+  it("writeNewFile still removes the file if closing it fails too", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "vt-wnf-")), "0001-x.md");
+    const close = fs.closeSync;
+    // Swap the builtin for one that closes, then throws; syncBuiltinESMExports
+    // makes file-backend's named import see it.
+    fs.closeSync = (fd: number) => {
+      close(fd);
+      throw new Error("close failed");
+    };
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => writeNewFile(path, 42 as unknown as string), {
+        code: "ERR_INVALID_ARG_TYPE",
+      });
+    } finally {
+      fs.closeSync = close;
+      syncBuiltinESMExports();
+    }
+    assert.equal(existsSync(path), false, "unlink still ran");
   });
 
   it("refuses to pick one of two files that share an id", () => {
