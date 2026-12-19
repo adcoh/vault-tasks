@@ -1,0 +1,394 @@
+import { execFileSync } from "node:child_process";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import type { TaskBackend } from "./backend.js";
+import type { Config } from "./config.js";
+import { formatId, getNextId } from "./counter.js";
+import { parseFrontmatter, writeFrontmatter } from "./frontmatter.js";
+import { slugify } from "./slugify.js";
+import type { UpdateFields } from "./store.js";
+import type { CreateTaskOpts, Task } from "./task.js";
+import { parseTaskIdFromFilename, taskIdKey } from "./task-id.js";
+
+const KNOWN_META_KEYS = new Set([
+  "title",
+  "status",
+  "priority",
+  "tags",
+  "created",
+  "source",
+  "parent",
+  "blocked_by",
+  "assignee",
+]);
+
+/** A frontmatter value as a string list: a scalar becomes a one-item list. */
+function toList(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map(String);
+  if (typeof raw === "string" && raw) return [raw];
+  return [];
+}
+
+export function fileToTask(filePath: string, text: string): Task {
+  const { meta, body } = parseFrontmatter(text);
+  const name = basename(filePath);
+  const stem = name.replace(/\.md$/, "");
+  const id = parseTaskIdFromFilename(name);
+
+  const extraMeta: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(meta)) {
+    if (!KNOWN_META_KEYS.has(k)) {
+      extraMeta[k] = v;
+    }
+  }
+
+  return {
+    id: id ?? "",
+    title: String(meta["title"] ?? "") || stem,
+    status: String(meta["status"] ?? "") || "open",
+    priority: String(meta["priority"] ?? "") || "medium",
+    tags: toList(meta["tags"]),
+    created: String(meta["created"] ?? "") || "",
+    source: String(meta["source"] ?? "") || "",
+    parent: String(meta["parent"] ?? ""),
+    blockedBy: toList(meta["blocked_by"]),
+    assignee: String(meta["assignee"] ?? ""),
+    body,
+    filePath,
+    slug: stem,
+    extraMeta,
+  };
+}
+
+function taskToMarkdown(task: Task): string {
+  // Known keys first, extras LAST. Spreading `extraMeta` first would drift
+  // unknown frontmatter fields (e.g. `oncall_fix_kind`, custom Obsidian
+  // properties) to the TOP of the frontmatter block on every save, churning
+  // git diffs without changing data. `fileToTask` filters out known keys
+  // before populating `extraMeta`, so there's no clobber risk from doing
+  // the spread last.
+  const meta: Record<string, unknown> = {
+    title: task.title,
+    status: task.status,
+    priority: task.priority,
+    tags: task.tags,
+    created: task.created,
+    source: task.source,
+    // Optional link fields: omitted when empty so unlinked files don't churn.
+    parent: task.parent || undefined,
+    blocked_by: task.blockedBy.length > 0 ? task.blockedBy : undefined,
+    assignee: task.assignee || undefined,
+    ...task.extraMeta,
+  };
+  return writeFrontmatter(meta, task.body);
+}
+
+/** Block until the wall clock reaches the next whole second. */
+function sleepUntilNextSecond(): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1005 - (Date.now() % 1000));
+}
+
+/** Tasks as markdown files under the backlog dir, closed ones moved to the archive dir. */
+export class FileTaskBackend implements TaskBackend {
+  constructor(private readonly config: Config) {}
+
+  private listMdFiles(dir: string): string[] {
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .filter((f) => parseTaskIdFromFilename(f) !== null)
+      .sort()
+      .map((f) => join(dir, f));
+  }
+
+  list(includeArchived: boolean): Task[] {
+    mkdirSync(this.config.backlogDir, { recursive: true });
+    const files = this.listMdFiles(this.config.backlogDir);
+    if (includeArchived) files.push(...this.listMdFiles(this.config.archiveDir));
+    return files.map((f) => fileToTask(f, readFileSync(f, "utf-8")));
+  }
+
+  isArchived(task: Task): boolean {
+    return resolve(dirname(task.filePath)) === resolve(this.config.archiveDir);
+  }
+
+  raw(task: Task): string {
+    return readFileSync(task.filePath, "utf-8");
+  }
+
+  create(opts: CreateTaskOpts): Task {
+    mkdirSync(this.config.backlogDir, { recursive: true });
+    const title = opts.title;
+    const priority = opts.priority ?? this.config.defaultPriority;
+    if (!this.config.priorities.includes(priority)) {
+      throw new Error(`Invalid priority: ${priority}. Use: ${this.config.priorities.join(", ")}`);
+    }
+    const today = new Date().toISOString().slice(0, 10);
+
+    // Retry ID allocation on collision (concurrent task creation)
+    const maxRetries = 3;
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+      const idStr = formatId(getNextId(this.config), this.config);
+      // A timestamp id repeats within one second; a different title means a
+      // different filename, so the `wx` create below can't catch the clash.
+      if (this.idInUse(idStr)) {
+        sleepUntilNextSecond();
+        continue;
+      }
+      const slug = slugify(title, this.config.slugMaxLength);
+      const filePath = join(this.config.backlogDir, `${idStr}-${slug}.md`);
+
+      const task: Task = {
+        id: idStr,
+        title,
+        status: this.config.defaultStatus,
+        priority,
+        tags: opts.tags ?? [],
+        created: today,
+        source: opts.source ?? "",
+        parent: opts.parent ?? "",
+        blockedBy: opts.blockedBy ?? [],
+        assignee: "",
+        body: opts.body ?? `# ${title}\n\n`,
+        filePath,
+        slug: `${idStr}-${slug}`,
+        extraMeta: {},
+      };
+
+      // Exclusive create — fails if file already exists (ID collision)
+      try {
+        const fd = openSync(filePath, "wx");
+        writeFileSync(fd, taskToMarkdown(task), "utf-8");
+        closeSync(fd);
+        return task;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+          continue; // ID collision, retry with next ID
+        }
+        throw err;
+      }
+    }
+
+    throw new Error("Failed to allocate unique task ID after retries");
+  }
+
+  /** True if a task file in the backlog or archive already uses this id. */
+  private idInUse(idStr: string): boolean {
+    const prefix = `${idStr}-`.toUpperCase();
+    return [this.config.backlogDir, this.config.archiveDir].some((dir) =>
+      this.listMdFiles(dir).some((f) => basename(f).toUpperCase().startsWith(prefix))
+    );
+  }
+
+  /** The file holding task `id` (canonical) in `dir`, if any; reads only the listing. */
+  private fileWithId(dir: string, id: string): string | undefined {
+    const key = taskIdKey(id);
+    return this.listMdFiles(dir).find(
+      (f) => taskIdKey(parseTaskIdFromFilename(basename(f)) ?? "") === key
+    );
+  }
+
+  /** Task `id` (canonical) from the backlog or the archive, or null; parses only that file. */
+  findById(id: string): Task | null {
+    const file =
+      this.fileWithId(this.config.backlogDir, id) ?? this.fileWithId(this.config.archiveDir, id);
+    return file ? fileToTask(file, readFileSync(file, "utf-8")) : null;
+  }
+
+  /** The backlog task whose id is `id` (canonical), read fresh from disk. */
+  private locate(id: string): Task {
+    const file = this.fileWithId(this.config.backlogDir, id);
+    if (file) return fileToTask(file, readFileSync(file, "utf-8"));
+    if (this.fileWithId(this.config.archiveDir, id)) {
+      throw new Error(
+        `Task '${id}' is archived (in archive/). To modify it, move it back to backlog first.`
+      );
+    }
+    throw new Error(`No task matching '${id}'`);
+  }
+
+  /**
+   * Run task `id`'s read-modify-write under an exclusive `<file>.md.lock`, so
+   * two writers (two claims, or a claim and an edit) can't overwrite each other.
+   * The lock file never matches the task filename pattern, so it is never listed.
+   */
+  private withLock<T>(id: string, fn: (task: Task) => T): T {
+    const lock = `${this.locate(id).filePath}.lock`;
+    let fd: number;
+    try {
+      fd = openSync(lock, "wx");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+        throw new Error(
+          `Retry; another process is writing this task (delete ${basename(lock)} if none is).`
+        );
+      }
+      throw err;
+    }
+    try {
+      return fn(this.locate(id)); // re-read under the lock
+    } finally {
+      closeSync(fd);
+      rmSync(lock, { force: true });
+    }
+  }
+
+  update(id: string, fields: UpdateFields): Task {
+    return this.withLock(id, (task) => this.apply(task, fields));
+  }
+
+  claim(id: string, name: string): Task {
+    return this.withLock(id, (task) => {
+      if (task.assignee === name) return task;
+      if (task.assignee !== "") {
+        throw new Error(
+          `Task '${task.id}' is already claimed by ${task.assignee}; pick another (vt list --frontier <parent>).`
+        );
+      }
+      if (this.config.archiveStatuses.includes(task.status)) {
+        throw new Error(
+          `Task '${task.id}' is ${task.status}; reopen it with vt edit ${task.id} --status open before claiming.`
+        );
+      }
+      return this.apply(task, { status: "in-progress", assignee: name });
+    });
+  }
+
+  archive(id: string): Task | null {
+    return this.withLock(id, (task) => {
+      // An edit may have reopened it since the caller listed it.
+      if (!this.config.archiveStatuses.includes(task.status)) return null;
+      this.moveToArchive(task);
+      return task;
+    });
+  }
+
+  /** Write `fields` onto `task` (held under its lock). Refs in `fields` are canonical ids. */
+  private apply(task: Task, fields: UpdateFields): Task {
+    if (fields.parent !== undefined) task.parent = fields.parent;
+
+    for (const id of fields.addBlockedBy ?? []) {
+      if (!task.blockedBy.some((b) => taskIdKey(b) === taskIdKey(id))) task.blockedBy.push(id);
+    }
+    for (const id of fields.removeBlockedBy ?? []) {
+      // Drops every stored form of the id, like [0042, 42], together.
+      const kept = task.blockedBy.filter((b) => taskIdKey(b) !== taskIdKey(id));
+      if (kept.length === task.blockedBy.length) {
+        // Checked again here: another writer may have removed it since the caller looked.
+        throw new Error(
+          `Check the id with vt show ${task.id}; task '${task.id}' is not blocked by '${id}'.`
+        );
+      }
+      task.blockedBy = kept;
+    }
+
+    if (fields.assignee !== undefined) task.assignee = fields.assignee;
+
+    if (fields.status !== undefined) {
+      if (!this.config.statuses.includes(fields.status)) {
+        throw new Error(
+          `Invalid status: ${fields.status}. Use: ${this.config.statuses.join(", ")}`
+        );
+      }
+      task.status = fields.status;
+    }
+
+    if (fields.priority !== undefined) {
+      if (!this.config.priorities.includes(fields.priority)) {
+        throw new Error(
+          `Invalid priority: ${fields.priority}. Use: ${this.config.priorities.join(", ")}`
+        );
+      }
+      task.priority = fields.priority;
+    }
+
+    if (fields.tags !== undefined) task.tags = fields.tags;
+
+    writeFileSync(task.filePath, taskToMarkdown(task), "utf-8");
+
+    if (
+      this.config.autoArchive &&
+      fields.status !== undefined &&
+      this.config.archiveStatuses.includes(fields.status)
+    ) {
+      this.moveToArchive(task);
+    }
+    return task;
+  }
+
+  private moveToArchive(task: Task): void {
+    mkdirSync(this.config.archiveDir, { recursive: true });
+    const name = basename(task.filePath);
+    const dest = join(this.config.archiveDir, name);
+    if (existsSync(dest)) {
+      throw new Error(
+        `Archive destination already exists: ${name}. Resolve the conflict manually.`
+      );
+    }
+    renameSync(task.filePath, dest);
+    task.filePath = dest;
+  }
+
+  /** Slugs named in git history since `since`; none when git is unavailable. */
+  activeSlugs(since: string, slugs: string[]): Set<string> {
+    // Interpolated into git's args: only a date may pass.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(since))
+      throw new Error(`Pass since as YYYY-MM-DD; got '${since}'.`);
+    let gitLog: string;
+    try {
+      // One git log for every candidate, searched in-process.
+      gitLog = execFileSync(
+        "git",
+        ["log", `--since=${since}`, "--all", "--name-only", "--oneline"],
+        {
+          cwd: this.config.vaultRoot,
+          encoding: "utf-8",
+          timeout: 15000,
+          stdio: ["pipe", "pipe", "pipe"],
+        }
+      ).toLowerCase();
+    } catch {
+      return new Set(); // git not available — every candidate counts as stale
+    }
+    return new Set(slugs.filter((s) => gitLog.includes(s.toLowerCase())));
+  }
+
+  /**
+   * Write a task file as-is (for `vt import`): exclusive, so it never replaces
+   * one. Throws an error with code `EEXIST` if the name is taken.
+   */
+  importFile(name: string, text: string, archived: boolean): void {
+    if (parseTaskIdFromFilename(name) === null || name !== basename(name) || /[\\/\0]/.test(name)) {
+      throw new Error(`Pass a task file name like 0001-title.md; got '${name}'.`);
+    }
+    const dir = archived ? this.config.archiveDir : this.config.backlogDir;
+    mkdirSync(dir, { recursive: true });
+    const other = join(archived ? this.config.backlogDir : this.config.archiveDir, name);
+    if (existsSync(join(dir, name)) || existsSync(other)) {
+      throw Object.assign(new Error(`${name} already exists.`), { code: "EEXIST" });
+    }
+    // Two files with one id make both unreachable: every lookup is then ambiguous.
+    const id = parseTaskIdFromFilename(name) ?? "";
+    if (this.findById(id)) {
+      throw Object.assign(
+        new Error(`Renumber ${name}; id ${id} already belongs to another task on the server.`),
+        { code: "EIDTAKEN" }
+      );
+    }
+    const fd = openSync(join(dir, name), "wx");
+    try {
+      writeFileSync(fd, text, "utf-8");
+    } finally {
+      closeSync(fd);
+    }
+  }
+}

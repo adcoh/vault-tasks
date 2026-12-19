@@ -4,6 +4,25 @@ All notable changes to this project will be documented here.
 
 ## Unreleased
 
+### Added
+
+- **`vt serve` and `[backend] type = "http"`: one shared backlog for many
+  machines and agents.** `vt serve` holds a vault's tasks behind a bearer
+  token (`$VT_SERVER_TOKEN`); clients set `[backend] type = "http"` and a
+  `url`, and every command works against the server. A claim is atomic across
+  clients. `vt import` moves a local backlog in, `vt export` writes a git
+  snapshot back. Stdlib only, no new dependency. The token is sent only to
+  localhost or a host in `$VT_SERVER_TRUSTED_HOSTS`.
+- **`TaskBackend`: plug in another task store.** `TaskStore` now runs every
+  query over a seven-method backend interface, exported with the shipped
+  `FileTaskBackend` and `HttpTaskBackend`; `new TaskStore(config, backend)`
+  takes your own (an issue tracker, a database).
+
+### Changed
+
+- `loadRecent` picks the most recently *created* tasks by id. It sorted full
+  paths, so with `includeArchived` archived tasks always counted as newest.
+
 ### Security
 
 - **API keys go only to trusted hosts.** A committed `.vault-tasks.toml`

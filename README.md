@@ -157,6 +157,65 @@ archive_dir = "archive"           # relative to backlog_dir
 
 The config file is discovered by walking up from the current directory, so it works from any subdirectory.
 
+## Shared backlog (`vt serve`)
+
+By default tasks are markdown files in your checkout, and their state changes
+travel with git. When several machines or agents work on one backlog, that
+means one agent's claim isn't visible to another until it merges. `vt serve`
+holds the backlog in one place instead; every client sees the same state, and
+`vt claim` is atomic: of two agents claiming one task, exactly one wins.
+
+```mermaid
+flowchart LR
+  A[vt on laptop] -->|HTTPS + token| S[vt serve]
+  B[vt in a cloud agent] -->|HTTPS + token| S
+  S --> F[(backlog/*.md on the server)]
+  F -. vt export .-> G[git snapshot]
+```
+
+On the server (any machine with Node, in a vault with the default `fs` backend):
+
+```bash
+export VT_SERVER_TOKEN=$(openssl rand -hex 32)
+vt serve --port 8787                 # binds 127.0.0.1; --host 0.0.0.0 to expose
+```
+
+`vt serve` speaks plain HTTP. To reach it from other machines, put TLS in
+front: a tunnel (Cloudflare Tunnel, Tailscale Funnel, ngrok), a reverse proxy,
+or a platform that terminates HTTPS (Fly.io, Render). Clients refuse plain
+`http://` except to localhost.
+
+On each client:
+
+```toml
+[backend]
+type = "http"
+url = "https://tasks.example.com"
+```
+
+```bash
+export VT_SERVER_TOKEN=...                       # the server's token
+export VT_SERVER_TRUSTED_HOSTS=tasks.example.com # hosts vt may send it to
+```
+
+The token and the trusted hosts come only from your environment, never from
+`.vault-tasks.toml`: a cloned repo controls that file, so it must not be able
+to send your token anywhere. Every command works as before; the server checks
+statuses, priorities and refs against its own config.
+
+- `vt import` sends local task files the server doesn't have, as-is (ids and
+  links survive). It never overwrites, and refuses a file whose id another
+  server task already holds (renumber it first). Use it once to move a
+  backlog in.
+- `vt export` writes the server's tasks into the local `backlog/` and
+  `archive/` for a git snapshot. It overwrites a local file only if git holds
+  its current text, so an uncommitted local edit stops it instead of being
+  lost. Local files the server lacks are listed, not deleted.
+- With `type = "http"`: `vt new --commit` is refused (there is no local file
+  to commit), and `vt stale` reads activity from the server's git history.
+  If the server dies mid-write, that task's `.md.lock` file stays behind on
+  the server; the next write's error names it, so delete it there.
+
 ## Claude Code skills
 
 vault-tasks ships with skill templates that teach Claude Code how to work with your task backlog:
@@ -211,9 +270,31 @@ store.update(child.id, { removeBlockedBy: [blocker.id] });
 store.archiveCompleted();
 ```
 
+### Your own backend (issue trackers and other stores)
+
+`TaskStore` runs every query (ref lookup, children, frontier, search, tags)
+over a `TaskBackend`, which only stores tasks and makes each write atomic. To
+keep tasks in another tracker, implement the seven methods in
+[`src/backend.ts`](src/backend.ts) and pass it in:
+
+```typescript
+import { loadConfig, TaskStore, type TaskBackend } from "vault-tasks";
+
+class MyTrackerBackend implements TaskBackend {
+  /* list, isArchived, raw, create, update, claim, archive (+ optional activeSlugs) */
+}
+const store = new TaskStore(loadConfig(), new MyTrackerBackend());
+```
+
+The CLI picks only the shipped backends (`fs`, `http`) from config: loading
+code named in a repo's `.vault-tasks.toml` would run that repo's code on every
+`vt` call.
+
 ### Exports
 
-- `TaskStore` -- all CRUD operations
+- `TaskStore` -- all CRUD operations, over any `TaskBackend`
+- `FileTaskBackend` / `HttpTaskBackend` -- the shipped backends (markdown
+  files; a `vt serve` server); `createVtServer` -- the server itself
 - `loadConfig` / `findConfigFile` -- config discovery and parsing
 - `parseFrontmatter` / `writeFrontmatter` -- YAML frontmatter utilities
 - `slugify` -- title to kebab-case filename
@@ -221,7 +302,7 @@ store.archiveCompleted();
 - Lower-level lint primitives: `buildIndex`, `resolveTarget`,
   `collectWikilinks`, `findBrokenLinks`, `findOrphanEvergreens`,
   `findStaleReferences`, `findEvergreenDrift`, `findTaskLinkIssues`, `attachSuggestions`
-- Types: `Task`, `CreateTaskOpts`, `Config`, `LintReport`, `LintOptions`,
+- Types: `Task`, `CreateTaskOpts`, `UpdateFields`, `TaskBackend`, `Config`, `LintReport`, `LintOptions`,
   `WikiLink`, `VaultFile`, `BrokenEntry`, `Suggestion`, `SearchHit`,
   `SearchMode`, `SearchOptions`
 

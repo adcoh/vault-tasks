@@ -11,9 +11,11 @@ import { cmdLint } from "./commands/lint.js";
 import { cmdList } from "./commands/list.js";
 import { cmdNew } from "./commands/new.js";
 import { cmdSearch } from "./commands/search.js";
+import { cmdServe } from "./commands/serve.js";
 import { cmdShow } from "./commands/show.js";
 import { cmdStale } from "./commands/stale.js";
 import { cmdStart } from "./commands/start.js";
+import { cmdExport, cmdImport } from "./commands/sync.js";
 import { cmdTags } from "./commands/tags.js";
 
 const USAGE = `vault-tasks — markdown-file task manager
@@ -34,6 +36,10 @@ Commands:
   archive               Move completed tasks to archive
   tags                  List all tags in use
   lint                  Audit the vault for broken wikilinks, orphans, stale refs, drift
+  serve                 Serve this backlog to [backend] type = "http" clients
+                        (--port, --host; token from VT_SERVER_TOKEN)
+  export                Copy a vt serve backlog into the local files (http backend)
+  import                Send local task files the server lacks (http backend)
   init                  Initialize vault-tasks in current directory
   install-skills        Install Claude Code skills and rules
 
@@ -66,6 +72,8 @@ Options (vary by command):
   --mode                Search mode: bm25 (default), keyword, semantic, or hybrid
   --like                Find tasks similar to <id> (bm25, semantic, or hybrid)
   --limit               Maximum number of search results
+  --port                Port for vt serve (default: 8787; 0 picks a free one)
+  --host                Address vt serve binds (default: 127.0.0.1)
   --help, -h            Show this help message
 `;
 
@@ -105,6 +113,8 @@ const VALUE_FLAGS = new Set([
   "remove-blocked-by",
   "frontier",
   "as",
+  "port",
+  "host",
 ]);
 
 const VALUE_FLAG_HINTS: Record<string, string> = {
@@ -457,6 +467,21 @@ async function main(): Promise<void> {
 
       case "archive":
         cmdArchive(config);
+        break;
+
+      case "serve":
+        await cmdServe(config, {
+          port: args["port"] as string | undefined,
+          host: args["host"] as string | undefined,
+        });
+        break;
+
+      case "export":
+        cmdExport(config);
+        break;
+
+      case "import":
+        cmdImport(config);
         break;
 
       case "tags":
