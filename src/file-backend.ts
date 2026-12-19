@@ -361,8 +361,16 @@ export class FileTaskBackend implements TaskBackend {
       this.config.archiveStatuses.includes(fields.status);
     // Refuse before writing, so a failed archive leaves the task as it was.
     if (archiving) this.assertArchivable(task);
+    const was = archiving ? readFileSync(task.filePath, "utf-8") : "";
     writeFileSync(task.filePath, taskToMarkdown(task), "utf-8");
-    if (archiving) this.moveToArchive(task);
+    if (archiving) {
+      try {
+        this.moveToArchive(task);
+      } catch (err) {
+        writeFileSync(task.filePath, was, "utf-8"); // a failed move leaves the task as it was
+        throw err;
+      }
+    }
     return task;
   }
 

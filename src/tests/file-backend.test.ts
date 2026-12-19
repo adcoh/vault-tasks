@@ -74,6 +74,24 @@ describe("FileTaskBackend", () => {
     assert.equal(existsSync(path), false, "unlink still ran");
   });
 
+  it("restores the task file when the archive move fails", () => {
+    const b = backend();
+    const t = b.create({ title: "Finish me" });
+    const before = readFileSync(t.filePath, "utf-8");
+    const rename = fs.renameSync;
+    fs.renameSync = () => {
+      throw Object.assign(new Error("cross-device link"), { code: "EXDEV" });
+    };
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => b.update(t.id, { status: "done" }), { code: "EXDEV" });
+    } finally {
+      fs.renameSync = rename;
+      syncBuiltinESMExports();
+    }
+    assert.equal(readFileSync(t.filePath, "utf-8"), before);
+  });
+
   it("refuses to pick one of two files that share an id", () => {
     const b = backend();
     const a = b.create({ title: "First" });
