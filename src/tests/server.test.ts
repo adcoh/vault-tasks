@@ -222,6 +222,8 @@ describe("vt serve + [backend] type = http", () => {
     for (const body of [
       { op: "list", includeArchived: "yes" },
       { op: "import", name: "0950-x.md", text: "x", archived: 1 },
+      { op: "list", includeArchived: null },
+      { op: "import", name: "0950-x.md", text: "x", archived: null },
     ]) {
       const r = await rpc(body);
       assert.equal(r.status, 400, JSON.stringify(body));

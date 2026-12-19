@@ -40,7 +40,7 @@ function checkShape(
 
 /** Absent is false; anything but a JSON boolean is refused, not guessed at. */
 const boolArg = (o: Record<string, unknown>, k: string): boolean => {
-  const v = o[k] ?? false;
+  const v = Object.hasOwn(o, k) ? o[k] : false; // null is refused, not read as false
   if (typeof v !== "boolean") throw new BadRequest(`Send ${k} as true or false.`);
   return v;
 };
