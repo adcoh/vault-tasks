@@ -1,10 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadConfig } from "../config.js";
-import { FileTaskBackend } from "../file-backend.js";
+import { FileTaskBackend, writeNewFile } from "../file-backend.js";
 
 function backend(): FileTaskBackend {
   const dir = mkdtempSync(join(tmpdir(), "vt-fb-"));
@@ -39,6 +39,17 @@ describe("FileTaskBackend", () => {
       () => b.importFile(`${t.id}-other.md`, "x", false),
       (e: Error & { code?: string }) => e.code === "EIDTAKEN"
     );
+  });
+
+  it("writeNewFile removes the file when the write fails, and rethrows that error", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "vt-wnf-")), "0001-x.md");
+    // Data Node can't write: the file is created, then the write throws.
+    const bad = 42 as unknown as string;
+    assert.throws(() => writeNewFile(path, bad), { code: "ERR_INVALID_ARG_TYPE" });
+    assert.equal(existsSync(path), false, "no empty file left behind");
+    writeNewFile(path, "retry works\n");
+    assert.equal(readFileSync(path, "utf-8"), "retry works\n");
+    assert.throws(() => writeNewFile(path, "again"), { code: "EEXIST" });
   });
 
   it("refuses to pick one of two files that share an id", () => {
