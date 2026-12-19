@@ -103,8 +103,13 @@ export function writeNewFile(path: string, text: string): void {
   try {
     writeFileSync(fd, text, "utf-8");
   } catch (err) {
-    closeSync(fd);
-    unlinkSync(path);
+    // Each cleanup step runs even if the one before fails; the write error is the one to report.
+    try {
+      closeSync(fd);
+    } catch {}
+    try {
+      unlinkSync(path);
+    } catch {}
     throw err;
   }
   closeSync(fd);
