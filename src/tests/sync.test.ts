@@ -91,6 +91,26 @@ describe("vt export", () => {
     assert.equal(readFileSync(local(config.backlogDir, "0001-a.md"), "utf-8"), "my notes\n");
   });
 
+  it("never trusts a file whose local edits git is told to hide", () => {
+    for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
+      writeFileSync(local(config.backlogDir, "0001-a.md"), "open\n");
+      git("add", "-A");
+      git("commit", "-qm", "x", "--allow-empty");
+      git("update-index", flag, "backlog/0001-a.md");
+      writeFileSync(local(config.backlogDir, "0001-a.md"), "my hidden edit\n");
+      assert.throws(
+        () => quiet(() => cmdExport(config, remote([{ slug: "0001-a", text: "A\n" }]))),
+        /Commit or stash/,
+        flag
+      );
+      assert.equal(
+        readFileSync(local(config.backlogDir, "0001-a.md"), "utf-8"),
+        "my hidden edit\n"
+      );
+      git("update-index", flag.replace("--", "--no-"), "backlog/0001-a.md");
+    }
+  });
+
   it("moves a clean task archived remotely and gives it the server's text", () => {
     writeFileSync(local(config.backlogDir, "0001-a.md"), "open\n");
     git("add", "-A");

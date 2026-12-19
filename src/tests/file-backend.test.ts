@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadConfig } from "../config.js";
@@ -39,5 +39,15 @@ describe("FileTaskBackend", () => {
       () => b.importFile(`${t.id}-other.md`, "x", false),
       (e: Error & { code?: string }) => e.code === "EIDTAKEN"
     );
+  });
+
+  it("refuses to pick one of two files that share an id", () => {
+    const b = backend();
+    const a = b.create({ title: "First" });
+    const dir = join(a.filePath, "..");
+    writeFileSync(join(dir, `${a.id}-second.md`), "---\ntitle: Second\nstatus: open\n---\n");
+    assert.throws(() => b.update(a.id, { priority: "low" }), /Renumber all but one of .*share id/);
+    assert.throws(() => b.claim(a.id, "ada"), /share id/);
+    assert.equal(readFileSync(a.filePath, "utf-8").includes("priority: low"), false);
   });
 });

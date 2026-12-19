@@ -35,7 +35,7 @@ describe("TaskBackend contract (FileTaskBackend)", () => {
     const b = fresh();
     const t = b.create({ title: "Edit me" });
     assert.equal(b.update(t.id, { priority: "high", tags: ["y"] }).priority, "high");
-    assert.throws(() => b.update(t.id, { status: "nope" }));
+    assert.throws(() => b.update(t.id, { status: "nope" }), /Invalid status: nope/);
     assert.equal(b.list(false)[0].status, "open");
   });
 

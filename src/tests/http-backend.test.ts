@@ -44,6 +44,13 @@ describe("parseServerUrl", () => {
     assert.throws(() => parseServerUrl("http://tasks.example.com"), /Use an https/);
     assert.throws(() => parseServerUrl("ftp://localhost"), /Use an https/);
     assert.throws(() => parseServerUrl("not a url"), /Set \[backend\] url/);
+    for (const bad of [
+      "https://h.example/?x=1",
+      "https://h.example/#f",
+      "https://u:p@h.example/",
+    ]) {
+      assert.throws(() => parseServerUrl(bad), /Drop the query, fragment and credentials/, bad);
+    }
     assert.throws(() => parseServerUrl(undefined), /Set \[backend\] url/);
   });
 });
@@ -97,6 +104,9 @@ describe("HttpTaskBackend against vt serve", () => {
     const config = vault("");
     withEnv({ VT_SERVER_TOKEN: TOKEN }, () => {
       const b = new HttpTaskBackend(config, { type: "http", url: `${url}//` });
+      // A path prefix (a reverse proxy) is kept: the server here answers only /v1/rpc, so 404.
+      const prefixed = new HttpTaskBackend(config, { type: "http", url: `${url}/vt/` });
+      assert.throws(() => prefixed.list(false), /POST \/v1\/rpc is the only endpoint/);
       const t = b.create({ title: "Where am I" });
       assert.equal(t.filePath, join(config.backlogDir, `${t.slug}.md`));
       b.update(t.id, { status: "done" }); // auto-archived on the server

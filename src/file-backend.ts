@@ -217,12 +217,21 @@ export class FileTaskBackend implements TaskBackend {
     );
   }
 
-  /** The file holding task `id` (canonical) in `dir`, if any; reads only the listing. */
+  /**
+   * The file holding task `id` (canonical) in `dir`, if any; reads only the listing.
+   * Throws if two files share the id: picking one could write to the wrong task.
+   */
   private fileWithId(dir: string, id: string): string | undefined {
     const key = taskIdKey(id);
-    return this.listMdFiles(dir).find(
+    const files = this.listMdFiles(dir).filter(
       (f) => taskIdKey(parseTaskIdFromFilename(basename(f)) ?? "") === key
     );
+    if (files.length > 1) {
+      throw new Error(
+        `Renumber all but one of ${files.map((f) => basename(f)).join(", ")}; they share id ${id}.`
+      );
+    }
+    return files[0];
   }
 
   /** Task `id` (canonical) from the backlog or the archive, or null; parses only that file. */

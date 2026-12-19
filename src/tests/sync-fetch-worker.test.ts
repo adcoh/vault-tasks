@@ -15,7 +15,11 @@ describe("sync-fetch worker", () => {
     try {
       port1.postMessage({ url: "http://127.0.0.1:1/", init: { method: "GET" }, timeoutMs: 5000 });
       // Poll the flag: this test must not block the event loop the way syncFetch does.
-      while (Atomics.load(flag, 0) === 0) await new Promise((r) => setTimeout(r, 10));
+      const deadline = Date.now() + 10_000;
+      while (Atomics.load(flag, 0) === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.equal(Atomics.load(flag, 0), 1, "the worker raises the flag");
       const reply = receiveMessageOnPort(port1)?.message as { error?: string } | undefined;
       assert.ok(reply?.error, "an error reply, not a status");
       assert.match(reply.error, /ECONNREFUSED|fetch failed/);

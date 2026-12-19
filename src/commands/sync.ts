@@ -27,7 +27,10 @@ const git = (args: string[], cwd: string): string =>
 /** True if git can restore `path` as it is now: tracked, with no uncommitted change. */
 export function committed(path: string, cwd: string): boolean {
   try {
-    git(["ls-files", "--error-unmatch", "--", path], cwd); // throws if untracked or ignored
+    // Throws if untracked or ignored. The tag letter is lowercase for assume-unchanged
+    // and S for skip-worktree: git status then hides local edits, so it can't vouch.
+    const tag = git(["ls-files", "-v", "--error-unmatch", "--", path], cwd).charAt(0);
+    if (tag === "S" || tag !== tag.toUpperCase()) return false;
     return git(["status", "--porcelain", "--", path], cwd).trim() === "";
   } catch {
     return false; // no git, or untracked: nothing could bring the old text back

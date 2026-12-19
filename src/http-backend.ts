@@ -29,6 +29,11 @@ export function parseServerUrl(raw: unknown): URL {
       `Set [backend] url to the vt serve address (https://host:port); got ${JSON.stringify(raw)}.`
     );
   }
+  if (url.search || url.hash || url.username || url.password) {
+    throw new Error(
+      `Drop the query, fragment and credentials from [backend] url; got ${url.origin}${url.pathname}.`
+    );
+  }
   if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url.hostname))) {
     throw new Error(
       `Use an https:// [backend] url (plain http is allowed only for localhost); got ${url.origin}.`
@@ -75,7 +80,8 @@ export class HttpTaskBackend implements TaskBackend {
         'Set VT_SERVER_TOKEN to the vt serve token; [backend] type = "http" needs it.'
       );
     }
-    this.endpoint = `${url.href.replace(/\/+$/, "")}/v1/rpc`;
+    url.pathname = `${url.pathname.replace(/\/+$/, "")}/v1/rpc`; // keeps a reverse-proxy prefix
+    this.endpoint = url.href;
     this.token = token;
   }
 

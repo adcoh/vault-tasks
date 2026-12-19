@@ -48,10 +48,12 @@ describe("syncFetch", () => {
     );
   });
 
-  it("gives up after the timeout, then recovers with a fresh worker", () => {
+  // The worker aborts at timeoutMs and replies; the no-reply backstop (timeoutMs + 5 s,
+  // then a fresh worker) only fires if the worker itself hangs, which this doesn't test.
+  it("turns a request timeout into an error and keeps serving", () => {
     assert.throws(
       () => syncFetch(`${base}/slow`, { method: "GET", headers: {} }, 300),
-      /within 300 ms|vt serve is running/
+      /vt serve is running.*aborted due to timeout/
     );
     assert.equal(syncFetch(`${base}/ok`, { method: "GET", headers: {} }).status, 201);
   });
