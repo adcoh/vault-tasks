@@ -1,11 +1,18 @@
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { TaskBackend } from "../backend.js";
-import { cmdExport, cmdImport, committed } from "../commands/sync.js";
+import { cmdExport, cmdImport, committed, replaceFile } from "../commands/sync.js";
 import { type Config, loadConfig } from "../config.js";
 import type { Task } from "../task.js";
 
@@ -109,6 +116,20 @@ describe("vt export", () => {
       );
       git("update-index", flag.replace("--", "--no-"), "backlog/0001-a.md");
     }
+  });
+
+  it("replaceFile leaves a file alone if it changed since it was read", () => {
+    const path = local(config.backlogDir, "0001-a.md");
+    writeFileSync(path, "saved by an editor just now\n");
+    assert.equal(replaceFile(path, "server text\n", "what export read\n"), false);
+    assert.equal(readFileSync(path, "utf-8"), "saved by an editor just now\n");
+    assert.equal(replaceFile(path, "server text\n", "saved by an editor just now\n"), true);
+    assert.equal(readFileSync(path, "utf-8"), "server text\n");
+    assert.deepEqual(
+      readdirSync(config.backlogDir).filter((f) => f.endsWith(".tmp")),
+      [],
+      "no temp file left"
+    );
   });
 
   it("moves a clean task archived remotely and gives it the server's text", () => {

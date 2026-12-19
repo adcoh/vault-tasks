@@ -37,12 +37,23 @@ export function committed(path: string, cwd: string): boolean {
   }
 }
 
-/** Replace `path` whole, via a temp file and rename, so a crash never leaves it half-written. */
-function replaceFile(path: string, text: string): void {
+/**
+ * Replace `path` whole with `text`, via a temp file and rename so a crash never
+ * leaves it half-written, but only if it still holds `was`. False (nothing
+ * changed) if someone saved it since it was read.
+ */
+export function replaceFile(path: string, text: string, was: string): boolean {
   const tmp = `${path}.vt-export-${process.pid}.tmp`;
   try {
     writeNewFile(tmp, text);
+    // shortcut: an edit saved between this read and the rename is still lost; the
+    // window is microseconds, and plain fs has no compare-and-swap to close it.
+    if (readFileSync(path, "utf-8") !== was) {
+      unlinkSync(tmp);
+      return false;
+    }
     renameSync(tmp, path);
+    return true;
   } catch (err) {
     if (existsSync(tmp)) unlinkSync(tmp);
     throw err;
@@ -95,11 +106,13 @@ export function cmdExport(config: Config, backend: TaskBackend = backendFor(conf
     if (!existsSync(here)) {
       writeNewFile(here, text);
       changed++;
-    } else if (readFileSync(here, "utf-8") === text) {
+      continue;
+    }
+    const was = readFileSync(here, "utf-8");
+    if (was === text) {
       if (moved) changed++;
       else same++;
-    } else if (moved || committed(here, config.vaultRoot)) {
-      replaceFile(here, text);
+    } else if ((moved || committed(here, config.vaultRoot)) && replaceFile(here, text, was)) {
       changed++;
     } else {
       kept.push(rel(here));
