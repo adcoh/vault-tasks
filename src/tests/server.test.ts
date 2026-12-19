@@ -11,7 +11,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import type { AddressInfo } from "node:net";
 import { loadConfig } from "../config.js";
+import { createVtServer } from "../server.js";
 import { CLI, startServer, TOKEN } from "./serve-helper.js";
 
 interface RunResult {
@@ -238,6 +240,33 @@ describe("vt serve + [backend] type = http", () => {
     assert.match(((await res.json()) as { message: string }).message, /Drop fields\.evil/);
     const unauth = await fetch(`${url}/v1/rpc`, { method: "POST", body: "{}" });
     assert.equal(unauth.status, 401);
+  });
+});
+
+describe("vt serve error mapping", () => {
+  it("a disk fault during import is a 500 that names no server path", async () => {
+    const dir = vault('[id]\nstrategy = "sequential"\n');
+    mkdirSync(join(dir, "backlog"));
+    writeFileSync(join(dir, "backlog", "archive"), "not a dir"); // mkdir then fails with EEXIST
+    const srv = createVtServer(loadConfig(dir), TOKEN);
+    await new Promise<void>((done) => srv.listen(0, "127.0.0.1", done));
+    const { port } = srv.address() as AddressInfo;
+    const error = console.error;
+    console.error = () => {}; // the server logs the fault; keep the test output clean
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/v1/rpc`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ op: "import", name: "0001-x.md", text: "x", archived: true }),
+      });
+      assert.equal(res.status, 500);
+      const body = (await res.json()) as { code: string; message: string };
+      assert.equal(body.code, "EINTERNAL");
+      assert.equal(body.message.includes(dir), false);
+    } finally {
+      console.error = error;
+      srv.close();
+    }
   });
 });
 
