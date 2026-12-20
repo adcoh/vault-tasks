@@ -67,6 +67,16 @@ describe("FileTaskBackend", () => {
     assert.equal(readdirSync(backlog).filter((f) => f.endsWith(".lock")).length, 0);
   });
 
+  it("an id counts as in use in any stored form (0002 and 2-other.md)", () => {
+    const b = backend();
+    const first = b.create({ title: "First" });
+    // An import that landed after create allocated 0002 but before it took the reservation.
+    writeFileSync(join(first.filePath, "..", "2-other.md"), "---\ntitle: Other\n---\n");
+    const inUse = (id: string) => (b as unknown as { idInUse(id: string): boolean }).idInUse(id);
+    assert.equal(inUse("0002"), true);
+    assert.equal(inUse("0003"), false);
+  });
+
   it("removes a lock whose close fails, keeping each call's own outcome", () => {
     const b = backend();
     const held = b.create({ title: "Held" });

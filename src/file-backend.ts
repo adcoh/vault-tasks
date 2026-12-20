@@ -278,11 +278,13 @@ export class FileTaskBackend implements TaskBackend {
     return holding(fd, lock, fn);
   }
 
-  /** True if a task file in the backlog or archive already uses this id. */
+  /** True if a task file in the backlog or archive already uses this id, in any stored form. */
   private idInUse(idStr: string): boolean {
-    const prefix = `${idStr}-`.toUpperCase();
+    const key = taskIdKey(idStr);
     return [this.config.backlogDir, this.config.archiveDir].some((dir) =>
-      this.listMdFiles(dir).some((f) => basename(f).toUpperCase().startsWith(prefix))
+      this.listMdFiles(dir).some(
+        (f) => taskIdKey(parseTaskIdFromFilename(basename(f)) ?? "") === key
+      )
     );
   }
 
