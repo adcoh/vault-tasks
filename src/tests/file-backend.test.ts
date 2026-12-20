@@ -1,8 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import fs, { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import fs, {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadConfig } from "../config.js";
 import { FileTaskBackend, writeNewFile } from "../file-backend.js";
@@ -40,6 +47,24 @@ describe("FileTaskBackend", () => {
       () => b.importFile(`${t.id}-other.md`, "x", false),
       (e: Error & { code?: string }) => e.code === "EIDTAKEN"
     );
+  });
+
+  it("create and import respect an id another process is creating, and leave no lock", () => {
+    const b = backend();
+    const first = b.create({ title: "First" });
+    const backlog = join(first.filePath, "..");
+    assert.deepEqual(readdirSync(backlog), [basename(first.filePath)], "lock removed after create");
+    // Another process holds id 2 (any stored form: 0002 and 2 share the reservation).
+    writeFileSync(join(backlog, ".id-2.lock"), "");
+    assert.throws(
+      () => b.importFile("0002-other.md", "---\ntitle: Other\n---\n", false),
+      /Retry; another process is creating a task with id 0002 \(delete backlog\/\.id-2\.lock/
+    );
+    assert.equal(b.create({ title: "Second" }).id, "0003", "create moves past a held id");
+    rmSync(join(backlog, ".id-2.lock"));
+    b.importFile("0002-other.md", "---\ntitle: Other\n---\n", false);
+    assert.equal(b.findById("2")?.title, "Other");
+    assert.equal(readdirSync(backlog).filter((f) => f.endsWith(".lock")).length, 0);
   });
 
   it("writeNewFile removes the file when the write fails, and rethrows that error", () => {

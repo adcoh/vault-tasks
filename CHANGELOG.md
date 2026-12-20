@@ -20,6 +20,9 @@ All notable changes to this project will be documented here.
 
 ### Changed
 
+- `vt new` and `vt import` reserve a task id with `backlog/.id-<id>.lock` while
+  they check it is free and write the file, so two processes can't create two
+  tasks with one id.
 - `loadRecent` picks the most recently *created* tasks by id. It sorted full
   paths, so with `includeArchived` archived tasks always counted as newest.
 

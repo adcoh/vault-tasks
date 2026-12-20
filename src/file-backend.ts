@@ -128,9 +128,13 @@ export function slugsIn(gitLog: string, slugs: string[]): Set<string> {
   return new Set(slugs.filter((s) => gitLog.includes(s.toLowerCase())));
 }
 
+function sleepMs(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 /** Block until the wall clock reaches the next whole second. */
 function sleepUntilNextSecond(): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1005 - (Date.now() % 1000));
+  sleepMs(1005 - (Date.now() % 1000));
 }
 
 /** Tasks as markdown files under the backlog dir, closed ones moved to the archive dir. */
@@ -173,45 +177,83 @@ export class FileTaskBackend implements TaskBackend {
     const maxRetries = 3;
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       const idStr = formatId(getNextId(this.config), this.config);
-      // A timestamp id repeats within one second; a different title means a
-      // different filename, so the `wx` create below can't catch the clash.
-      if (this.idInUse(idStr)) {
-        sleepUntilNextSecond();
+      const made = this.reserveId(idStr, () => this.createAs(idStr, title, priority, today, opts));
+      if (made === "busy") {
+        sleepMs(50); // another process is creating this id; it will be taken by then
         continue;
       }
-      const slug = slugify(title, this.config.slugMaxLength);
-      const filePath = join(this.config.backlogDir, `${idStr}-${slug}.md`);
-
-      const task: Task = {
-        id: idStr,
-        title,
-        status: this.config.defaultStatus,
-        priority,
-        tags: opts.tags ?? [],
-        created: today,
-        source: opts.source ?? "",
-        parent: opts.parent ?? "",
-        blockedBy: opts.blockedBy ?? [],
-        assignee: "",
-        body: opts.body ?? `# ${title}\n\n`,
-        filePath,
-        slug: `${idStr}-${slug}`,
-        extraMeta: {},
-      };
-
-      // Exclusive create — fails if file already exists (ID collision)
-      try {
-        writeNewFile(filePath, taskToMarkdown(task));
-        return task;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "EEXIST") {
-          continue; // ID collision, retry with next ID
-        }
-        throw err;
+      // A timestamp id repeats within one second: wait for the next one.
+      if (made === "taken") {
+        if (this.config.idStrategy === "timestamp") sleepUntilNextSecond();
+        continue;
       }
+      return made;
     }
 
-    throw new Error("Failed to allocate unique task ID after retries");
+    throw new Error(
+      "Retry vt new; another process kept taking the next id (delete stale backlog/.id-*.lock files if none is running)."
+    );
+  }
+
+  /** Write task `idStr` unless a file already uses that id; called holding its reservation. */
+  private createAs(
+    idStr: string,
+    title: string,
+    priority: string,
+    today: string,
+    opts: CreateTaskOpts
+  ): Task | "taken" {
+    if (this.idInUse(idStr)) return "taken";
+    const slug = slugify(title, this.config.slugMaxLength);
+    const filePath = join(this.config.backlogDir, `${idStr}-${slug}.md`);
+
+    const task: Task = {
+      id: idStr,
+      title,
+      status: this.config.defaultStatus,
+      priority,
+      tags: opts.tags ?? [],
+      created: today,
+      source: opts.source ?? "",
+      parent: opts.parent ?? "",
+      blockedBy: opts.blockedBy ?? [],
+      assignee: "",
+      body: opts.body ?? `# ${title}\n\n`,
+      filePath,
+      slug: `${idStr}-${slug}`,
+      extraMeta: {},
+    };
+
+    try {
+      writeNewFile(filePath, taskToMarkdown(task));
+      return task;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return "taken";
+      throw err;
+    }
+  }
+
+  /**
+   * Run `fn` holding an exclusive reservation of id `id` (any stored form), so
+   * checking an id is free and creating its file are one step across processes.
+   * Returns "busy" without running `fn` if another process holds it.
+   */
+  private reserveId<T>(id: string, fn: () => T): T | "busy" {
+    mkdirSync(this.config.backlogDir, { recursive: true });
+    const lock = join(this.config.backlogDir, `.id-${taskIdKey(id)}.lock`);
+    let fd: number;
+    try {
+      fd = openSync(lock, "wx");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return "busy";
+      throw err;
+    }
+    try {
+      return fn();
+    } finally {
+      closeSync(fd);
+      rmSync(lock, { force: true });
+    }
   }
 
   /** True if a task file in the backlog or archive already uses this id. */
@@ -412,8 +454,6 @@ export class FileTaskBackend implements TaskBackend {
   /**
    * Write a task file as-is (for `vt import`): exclusive, so it never replaces
    * one. Throws code `EEXIST` if the name is taken, `EIDTAKEN` if the id is.
-   * shortcut: the id check and the write aren't one lock, so two direct
-   * importers can race; vt serve runs one request at a time, so it can't.
    */
   importFile(name: string, text: string, archived: boolean): void {
     if (parseTaskIdFromFilename(name) === null || name !== basename(name) || /[\\/\0]/.test(name)) {
@@ -425,19 +465,26 @@ export class FileTaskBackend implements TaskBackend {
     // Not a raw fs error (no `syscall`), so vt serve can tell it from a disk fault.
     const duplicate = () => Object.assign(new Error(`${name} already exists.`), { code: "EEXIST" });
     if (existsSync(join(dir, name)) || existsSync(other)) throw duplicate();
-    // Two files with one id make both unreachable: every lookup is then ambiguous.
     const id = parseTaskIdFromFilename(name) ?? "";
-    if (this.findById(id)) {
-      throw Object.assign(
-        new Error(`Renumber ${name}; id ${id} already belongs to another task on the server.`),
-        { code: "EIDTAKEN" }
+    const done = this.reserveId(id, () => {
+      // Two files with one id make both unreachable: every lookup is then ambiguous.
+      if (this.findById(id)) {
+        throw Object.assign(
+          new Error(`Renumber ${name}; id ${id} already belongs to another task on the server.`),
+          { code: "EIDTAKEN" }
+        );
+      }
+      try {
+        writeNewFile(join(dir, name), text);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") throw duplicate();
+        throw err;
+      }
+    });
+    if (done === "busy") {
+      throw new Error(
+        `Retry; another process is creating a task with id ${id} (delete backlog/.id-${taskIdKey(id)}.lock if none is).`
       );
-    }
-    try {
-      writeNewFile(join(dir, name), text);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "EEXIST") throw duplicate();
-      throw err;
     }
   }
 }

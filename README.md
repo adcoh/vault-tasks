@@ -213,8 +213,9 @@ statuses, priorities and refs against its own config.
   lost. Local files the server lacks are listed, not deleted.
 - With `type = "http"`: `vt new --commit` is refused (there is no local file
   to commit), and `vt stale` reads activity from the server's git history.
-  If the server dies mid-write, that task's `.md.lock` file stays behind on
-  the server; the next write's error names it, so delete it there.
+  If the server dies mid-write, that task's `.md.lock` file (or a
+  `backlog/.id-<id>.lock`) stays behind on the server; the next write's error
+  names it, so delete it there.
 
 ## Claude Code skills
 
