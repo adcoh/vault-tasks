@@ -128,6 +128,16 @@ export function slugsIn(gitLog: string, slugs: string[]): Set<string> {
   return new Set(slugs.filter((s) => gitLog.includes(s.toLowerCase())));
 }
 
+/** Close and remove a lock file; a failed close can't stop the removal or mask `fn`'s error. */
+function releaseLock(fd: number, lock: string): void {
+  try {
+    closeSync(fd);
+  } catch {
+    // The lock is empty; a failed close loses nothing.
+  }
+  rmSync(lock, { force: true });
+}
+
 function sleepMs(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -251,8 +261,7 @@ export class FileTaskBackend implements TaskBackend {
     try {
       return fn();
     } finally {
-      closeSync(fd);
-      rmSync(lock, { force: true });
+      releaseLock(fd, lock);
     }
   }
 
@@ -321,8 +330,7 @@ export class FileTaskBackend implements TaskBackend {
     try {
       return fn(this.locate(id)); // re-read under the lock
     } finally {
-      closeSync(fd);
-      rmSync(lock, { force: true });
+      releaseLock(fd, lock);
     }
   }
 

@@ -67,6 +67,39 @@ describe("FileTaskBackend", () => {
     assert.equal(readdirSync(backlog).filter((f) => f.endsWith(".lock")).length, 0);
   });
 
+  it("removes a lock whose close fails, keeping each call's own outcome", () => {
+    const b = backend();
+    const held = b.create({ title: "Held" });
+    const backlog = join(held.filePath, "..");
+    // Only closing a lock file fails; a task file's close error must still surface.
+    const { openSync: open, closeSync: close } = fs;
+    const locks = new Set<number>();
+    fs.openSync = ((path: string, flags: string) => {
+      const fd = open(path, flags);
+      if (String(path).endsWith(".lock")) locks.add(fd);
+      return fd;
+    }) as typeof fs.openSync;
+    fs.closeSync = (fd: number) => {
+      close(fd);
+      if (locks.delete(fd)) throw new Error("close failed");
+    };
+    syncBuiltinESMExports();
+    try {
+      assert.equal(b.create({ title: "Saved" }).title, "Saved", "a saved task is a success");
+      assert.throws(() => b.importFile(`${held.id}-dup.md`, "x", false), { code: "EIDTAKEN" });
+      assert.equal(b.update(held.id, { priority: "low" }).priority, "low");
+    } finally {
+      fs.openSync = open;
+      fs.closeSync = close;
+      syncBuiltinESMExports();
+    }
+    assert.equal(locks.size, 0, "every lock close was attempted");
+    assert.deepEqual(
+      readdirSync(backlog).filter((f) => f.endsWith(".lock")),
+      []
+    );
+  });
+
   it("writeNewFile removes the file when the write fails, and rethrows that error", () => {
     const path = join(mkdtempSync(join(tmpdir(), "vt-wnf-")), "0001-x.md");
     // Data Node can't write: the file is created, then the write throws.
