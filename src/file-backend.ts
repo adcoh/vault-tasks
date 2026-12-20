@@ -138,6 +138,23 @@ function releaseLock(fd: number, lock: string): void {
   rmSync(lock, { force: true });
 }
 
+/** Run `fn`, then release the lock; if `fn` throws, its error is the one reported. */
+function holding<T>(fd: number, lock: string, fn: () => T): T {
+  let result: T;
+  try {
+    result = fn();
+  } catch (err) {
+    try {
+      releaseLock(fd, lock);
+    } catch {
+      // A lock left behind is named by the next writer's error; keep fn's.
+    }
+    throw err;
+  }
+  releaseLock(fd, lock);
+  return result;
+}
+
 function sleepMs(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -258,11 +275,7 @@ export class FileTaskBackend implements TaskBackend {
       if ((err as NodeJS.ErrnoException).code === "EEXIST") return "busy";
       throw err;
     }
-    try {
-      return fn();
-    } finally {
-      releaseLock(fd, lock);
-    }
+    return holding(fd, lock, fn);
   }
 
   /** True if a task file in the backlog or archive already uses this id. */
@@ -327,11 +340,7 @@ export class FileTaskBackend implements TaskBackend {
       }
       throw err;
     }
-    try {
-      return fn(this.locate(id)); // re-read under the lock
-    } finally {
-      releaseLock(fd, lock);
-    }
+    return holding(fd, lock, () => fn(this.locate(id))); // re-read under the lock
   }
 
   update(id: string, fields: UpdateFields): Task {

@@ -100,6 +100,25 @@ describe("FileTaskBackend", () => {
     );
   });
 
+  it("a failed lock removal doesn't hide the call's own error", () => {
+    const b = backend();
+    const held = b.create({ title: "Held" });
+    const rm = fs.rmSync;
+    fs.rmSync = ((path: string, opts?: fs.RmOptions) => {
+      if (String(path).endsWith(".lock"))
+        throw Object.assign(new Error("rm failed"), { code: "EPERM" });
+      rm(path, opts);
+    }) as typeof fs.rmSync;
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => b.importFile(`${held.id}-dup.md`, "x", false), { code: "EIDTAKEN" });
+      assert.throws(() => b.update(held.id, { status: "nope" }), /Invalid status: nope/);
+    } finally {
+      fs.rmSync = rm;
+      syncBuiltinESMExports();
+    }
+  });
+
   it("writeNewFile removes the file when the write fails, and rethrows that error", () => {
     const path = join(mkdtempSync(join(tmpdir(), "vt-wnf-")), "0001-x.md");
     // Data Node can't write: the file is created, then the write throws.
