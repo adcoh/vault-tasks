@@ -48,8 +48,7 @@ describe("syncFetch", () => {
     );
   });
 
-  // The worker aborts at timeoutMs and replies; the no-reply backstop (timeoutMs + 5 s,
-  // then a fresh worker) only fires if the worker itself hangs, which this doesn't test.
+  // The worker aborts at timeoutMs and replies; sync-fetch-backstop.test.ts covers a worker that doesn't.
   it("turns a request timeout into an error and keeps serving", () => {
     assert.throws(
       () => syncFetch(`${base}/slow`, { method: "GET", headers: {} }, 300),
