@@ -1,33 +1,15 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { syncFetch } from "../sync-fetch.js";
-
-// The server runs in a child process: this thread blocks inside syncFetch,
-// so an in-process server could never answer.
-const SERVER = `
-  const http = require("node:http");
-  const s = http.createServer((req, res) => {
-    let body = "";
-    req.on("data", (c) => (body += c));
-    req.on("end", () => {
-      if (req.url === "/slow") return; // never answers
-      res.writeHead(201, { "content-type": "text/plain" });
-      res.end(req.method + " " + req.headers["x-test"] + " " + body);
-    });
-  });
-  s.listen(0, "127.0.0.1", () => console.log(s.address().port));
-`;
+import { startEchoServer } from "./serve-helper.js";
 
 describe("syncFetch", () => {
   let proc: ChildProcess;
   let base: string;
 
   before(async () => {
-    proc = spawn(process.execPath, ["-e", SERVER], { stdio: ["ignore", "pipe", "inherit"] });
-    base = await new Promise<string>((done) => {
-      proc.stdout?.once("data", (d: Buffer) => done(`http://127.0.0.1:${d.toString().trim()}`));
-    });
+    ({ proc, base } = await startEchoServer());
   });
 
   after(() => {

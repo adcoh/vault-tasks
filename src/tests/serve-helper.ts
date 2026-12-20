@@ -31,3 +31,31 @@ export function startServer(
     proc.on("exit", (code) => fail(new Error(`vt serve exited ${code}: ${err}`)));
   });
 }
+
+// Echoes `<method> <x-test header> <body>` with status 201; /slow never answers.
+const ECHO = `
+  const http = require("node:http");
+  const s = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      if (req.url === "/slow") return;
+      res.writeHead(201, { "content-type": "text/plain" });
+      res.end(req.method + " " + req.headers["x-test"] + " " + body);
+    });
+  });
+  s.listen(0, "127.0.0.1", () => console.log(s.address().port));
+`;
+
+/**
+ * Start the echo server in a child process: a test blocked inside syncFetch
+ * can't run an in-process server.
+ */
+export function startEchoServer(): Promise<{ proc: ChildProcess; base: string }> {
+  const proc = spawn(process.execPath, ["-e", ECHO], { stdio: ["ignore", "pipe", "inherit"] });
+  return new Promise((done) => {
+    proc.stdout?.once("data", (d: Buffer) =>
+      done({ proc, base: `http://127.0.0.1:${d.toString().trim()}` })
+    );
+  });
+}
