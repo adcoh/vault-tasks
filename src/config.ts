@@ -1,3 +1,4 @@
+import { parseServerUrl } from "./http-backend.js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isInsideRoot } from "./paths.js";
@@ -94,7 +95,17 @@ export interface Config {
   };
   lint: LintConfig;
   search: SearchConfig;
+  /** Where tasks live; absent means `{ type: "fs" }`, the local backlog dir. */
+  backend?: BackendConfig;
 }
+
+/** `[backend] type = "http"`: a `vt serve` server. Its token comes from `$VT_SERVER_TOKEN` at use. */
+export interface HttpBackendConfig {
+  type: "http";
+  url: string;
+}
+
+export type BackendConfig = { type: "fs" } | HttpBackendConfig;
 
 const DEFAULT_SEARCH: SearchConfig = {
   embeddingProvider: "ollama",
@@ -367,6 +378,7 @@ export function loadConfig(startDir?: string): Config {
   const lint = (parsed["lint"] ?? {}) as Record<string, unknown>;
   const lintConventions = (lint["evergreen_conventions"] ?? {}) as Record<string, unknown>;
   const search = (parsed["search"] ?? {}) as Record<string, unknown>;
+  const backend = (parsed["backend"] ?? {}) as Record<string, unknown>;
 
   const backlogRel = (paths["backlog_dir"] as string) ?? DEFAULTS.backlogDir;
   const archiveRel = (paths["archive_dir"] as string) ?? DEFAULTS.archiveDir;
@@ -478,7 +490,17 @@ export function loadConfig(startDir?: string): Config {
     },
     lint: mergeLintConfig(vaultRoot, lint, lintConventions),
     search: mergeSearchConfig(search),
+    backend: parseBackendConfig(backend),
   };
+}
+
+function parseBackendConfig(backend: Record<string, unknown>): BackendConfig {
+  const type = backend["type"] ?? "fs";
+  if (type === "fs") return { type: "fs" };
+  if (type !== "http") {
+    throw new Error(`Set [backend] type to "fs" or "http"; got ${JSON.stringify(type)}.`);
+  }
+  return { type: "http", url: parseServerUrl(backend["url"]).href.replace(/\/+$/, "") };
 }
 
 function mergeSearchConfig(search: Record<string, unknown>): SearchConfig {
@@ -734,5 +756,15 @@ archive_dir = "archive"           # relative to backlog_dir
 # time and is NEVER stored here. Set only the variable's name:
 # embedding_provider = "openai"
 # embedding_api_key_env = "OPENAI_API_KEY"
+
+# [backend]
+# Where tasks live. "fs" (default): the markdown files under backlog_dir.
+# "http": a shared \`vt serve\` server, so every machine and agent sees one
+# state and claims are atomic. The token is read from $VT_SERVER_TOKEN at run
+# time and is NEVER stored here. vt sends it only to localhost or to a host
+# you list in $VT_SERVER_TRUSTED_HOSTS (comma-separated), since a cloned repo
+# controls this file.
+# type = "http"
+# url = "https://tasks.example.com"   # https, or http://localhost
 `;
 }

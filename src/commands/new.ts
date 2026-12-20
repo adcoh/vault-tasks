@@ -83,6 +83,14 @@ export function cmdNew(
     return;
   }
 
+  if (args.commit && config.backend?.type === "http") {
+    console.error(
+      'Error: drop --commit; with [backend] type = "http" the task lives on the server, not in git.'
+    );
+    process.exitCode = 2;
+    return;
+  }
+
   const store = new TaskStore(config);
   const tags = args.tags ? args.tags.split(",").map((t) => t.trim()) : [];
 

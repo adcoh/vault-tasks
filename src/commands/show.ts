@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import type { Config } from "../config.js";
 import { sanitizeForDisplay, taskToJson } from "../output.js";
 import { toRelPosix } from "../paths.js";
@@ -34,7 +33,7 @@ export function cmdShow(config: Config, args: { identifier: string; json?: boole
     return;
   }
 
-  console.log(readFileSync(task.filePath, "utf-8"));
+  console.log(store.raw(task));
   const line = (id: string, status: string, title: string): string =>
     `  ${sanitizeForDisplay(id)} [${sanitizeForDisplay(status)}] ${sanitizeForDisplay(title)}`;
   if (children.length > 0) {

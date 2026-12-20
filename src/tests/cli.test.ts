@@ -11,9 +11,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { parseFrontmatter } from "../frontmatter.js";
 
-const CLI = join(import.meta.dirname, "..", "cli.js");
+// import.meta.dirname needs Node 20.11; the URL form works on every Node 20.
+const CLI = fileURLToPath(new URL("../cli.js", import.meta.url));
 
 interface RunResult {
   stdout: string;

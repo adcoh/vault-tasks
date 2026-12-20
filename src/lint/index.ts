@@ -13,7 +13,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
+import { sep } from "node:path";
 import { TaskStore } from "../store.js";
 import { toRelPosix } from "../paths.js";
 import type { Config } from "../config.js";
@@ -125,13 +125,14 @@ export function lintVault(config: Config, opts: LintOptions = {}): LintReport {
 
   // Guarded so linting a vault with no backlog never creates one (loadAll mkdirs).
   const tasks =
-    wantTasks && existsSync(config.backlogDir)
-      ? findTaskLinkIssues(
-          new TaskStore(config).loadAll(true),
-          config.archiveStatuses,
-          (t) => resolve(dirname(t.filePath)) === resolve(config.archiveDir),
-          (t) => toRelPosix(t.filePath, config.vaultRoot)
-        ).filter((i) => inScope(i.filePath, scope))
+    wantTasks && (config.backend?.type === "http" || existsSync(config.backlogDir))
+      ? ((taskStore) =>
+          findTaskLinkIssues(
+            taskStore.loadAll(true),
+            config.archiveStatuses,
+            (t) => taskStore.isArchived(t),
+            (t) => toRelPosix(t.filePath, config.vaultRoot)
+          ).filter((i) => inScope(i.filePath, scope)))(new TaskStore(config))
       : [];
 
   const summary = {

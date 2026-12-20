@@ -1,6 +1,11 @@
 export type { Task, CreateTaskOpts } from "./task.js";
 export type { Config, LintConfig, LintEvergreenConventions } from "./config.js";
 export { TaskStore } from "./store.js";
+export type { UpdateFields } from "./store.js";
+export type { TaskBackend } from "./backend.js";
+export { FileTaskBackend } from "./file-backend.js";
+export { HttpTaskBackend } from "./http-backend.js";
+export { createVtServer } from "./server.js";
 export { loadConfig, findConfigFile } from "./config.js";
 export { parseFrontmatter, writeFrontmatter } from "./frontmatter.js";
 export { slugify } from "./slugify.js";
