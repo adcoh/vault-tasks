@@ -34,10 +34,17 @@ gh release create v0.7.2 --repo adcoh/vault-tasks \
     | awk '/^## 0.7.2/{f=1;next} /^## 0.7.1/{f=0} f')"
 ```
 
-Then check `npm view vault-tasks version` prints `0.7.2`, and move the pins in
-bioform-vault (`.claude/settings.json`, `oncall-poll-inbox.yml`, `oncall-triage.yml`) and
-second-brain (`.claude/hooks/session-start.sh`) from 0.7.1 to 0.7.2. sayag uses `^0.7.1`
-and picks it up on its next lockfile refresh.
+Then, before moving any pin, check both registries. `publish-npm` and `publish-pypi` are
+independent jobs in `publish.yml`, so one can fail while the other succeeds:
+
+- [ ] npm: `npm view vault-tasks version` prints `0.7.2`.
+- [ ] PyPI: `curl -s https://pypi.org/pypi/vault-tasks/json | jq -r .info.version` prints
+      `0.7.2`. If it still prints `0.7.1`, re-run the `publish-pypi` job in the release's
+      Publish run and check again. second-brain installs `vt` from PyPI.
+- [ ] Move the pins from 0.7.1 to 0.7.2 in bioform-vault (`.claude/settings.json`,
+      `oncall-poll-inbox.yml`, `oncall-triage.yml`) and second-brain
+      (`.claude/hooks/session-start.sh`). sayag uses `^0.7.1` and picks it up on its next
+      lockfile refresh.
 
 Not urgent for sayag, bioform-vault or second-brain: none of them sets
 `embedding_endpoint` or `embedding_api_key_env`. The secret fix matters most for
