@@ -14,10 +14,14 @@ source: "#41"
 `publish.yml` was never created, so npm and PyPI still serve 0.7.1. Cloud sessions
 can't create releases, so this needs the owner's terminal or the GitHub UI.
 
-Release `fb356e8` (#42), not the version-bump commit `445b5a4`: #42 merged after the bump
-and added its entries to the 0.7.2 section of `CHANGELOG.md`.
+- [ ] Before publishing, the owner confirms that 0.7.2 includes #42 (`vt serve`). A published
+      version can't be replaced. The command below targets `fb356e8` (#42), because #42
+      merged after the version bump (`445b5a4`) and added its entries to the 0.7.2 section
+      of `CHANGELOG.md`. To ship only #40, change `--target` to
+      `445b5a49d831fd793d194cdec66dfc4e4d645db3` and `?ref=` to `445b5a4`, and move the #42
+      entries on `main` to a later version.
 
-0.7.2 ships #42 (`vt serve`, `[backend] type = "http"`, `vt import` / `vt export`, the
+As targeted, 0.7.2 ships #42 (`vt serve`, `[backend] type = "http"`, `vt import` / `vt export`, the
 `TaskBackend` interface) and #40:
 
 - API keys go only to the provider's host, loopback, or `VT_EMBEDDING_TRUSTED_HOSTS`.
@@ -49,6 +53,8 @@ independent jobs in `publish.yml`, so one can fail while the other succeeds:
       `oncall-poll-inbox.yml`, `oncall-triage.yml`) and second-brain
       (`.claude/hooks/session-start.sh`). sayag uses `^0.7.1` and picks it up on its next
       lockfile refresh.
+
+If the npm publish fails, see [[npm Trusted Publishing from GitHub Actions]].
 
 Not urgent for sayag, bioform-vault or second-brain: none of them sets
 `embedding_endpoint` or `embedding_api_key_env`. The secret fix matters most for
